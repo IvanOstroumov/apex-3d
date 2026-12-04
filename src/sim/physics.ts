@@ -1041,9 +1041,10 @@ export function resolveCarCollisions(cars: CarState[], damageScale = 1.0): CarCo
       const isWheelRub = !isRearEnd && Math.abs(aDotN) < 0.55 && Math.abs(bDotN) < 0.55;
       const colType: CarCollisionEvent['type'] = isRearEnd ? 'rear_end' : isWheelRub ? 'wheel_rub' : 'side_slam';
 
-      // Player car has heavy planted dominance (0.24 vs 0.76) so AI rivals get pushed away smoothly without shoving player off-track
-      const shareA = a.isPlayer ? 0.24 : b.isPlayer ? 0.76 : 0.50;
-      const shareB = 1 - shareA;
+      // Never displace remote network players locally (prevents fighting stepRemoteCar interpolation!).
+      // Player car has heavy planted dominance (0.24 vs 0.76) so AI rivals get pushed away smoothly.
+      const shareA = a.isRemotePlayer ? 0.0 : b.isRemotePlayer ? 1.0 : a.isPlayer ? 0.24 : b.isPlayer ? 0.76 : 0.50;
+      const shareB = b.isRemotePlayer ? 0.0 : a.isRemotePlayer ? 1.0 : 1 - shareA;
       const sep = overlap * 0.65;
       a.pos.x -= nx * sep * shareA;
       a.pos.z -= nz * sep * shareA;

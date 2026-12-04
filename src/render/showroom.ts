@@ -20,6 +20,7 @@ export class ShowroomStage {
   private currentCarVis: F1CarVisual | null = null;
   private ledRingMat!: THREE.MeshStandardMaterial;
   private accentPoint!: THREE.PointLight;
+  private reflectorMesh: Reflector | null = null;
 
   private orbitAngle = 0.62;
   private orbitPitch = 0.22;
@@ -41,19 +42,26 @@ export class ShowroomStage {
     scene.add(this.group);
   }
 
+  setReflectorEnabled(enabled: boolean): void {
+    if (this.reflectorMesh) {
+      this.reflectorMesh.visible = enabled;
+    }
+  }
+
   private _buildStage(): void {
     const carbonTex = getCarbonTexture();
 
-    // 1. Real-time Planar Mirror Reflector Floor + sleek dark glossy tint overlay
-    const mirrorGeo = new THREE.CircleGeometry(34, 64);
+    // 1. Real-time Planar Mirror Reflector Floor (lightweight 256x256 for 60+ FPS menu) + glossy tint overlay
+    const mirrorGeo = new THREE.CircleGeometry(34, 48);
     const reflector = new Reflector(mirrorGeo, {
       clipBias: 0.003,
-      textureWidth: 512,
-      textureHeight: 512,
+      textureWidth: 256,
+      textureHeight: 256,
       color: 0x384357
     });
     reflector.rotation.x = -Math.PI / 2;
     reflector.position.y = -0.265;
+    this.reflectorMesh = reflector;
     this.group.add(reflector);
 
     const floorOverlay = new THREE.Mesh(

@@ -244,6 +244,7 @@ export class MultiplayerRoomManager {
   private remoteSnaps = new Map<string, RemoteCarSnap>();
   private remoteBuffers = new Map<string, RemoteCarSnap[]>();
   private remoteClockOffsets = new Map<string, number>();
+  private remoteAvgIntervalMs = new Map<string, number>();
   private readyPeers = new Set<string>();
   private syncTimeoutId: number | null = null;
   public waitingForSync = false;
@@ -598,7 +599,7 @@ export class MultiplayerRoomManager {
   public broadcastLocalTelemetry(player: CarState, raceClock: number): void {
     if (!this.isConnected) return;
     const now = performance.now();
-    if (now - this.lastTelemetrySentMs < 20) return; // ~50Hz unreliable telemetry tick
+    if (now - this.lastTelemetrySentMs < 32) return; // Clean ~30Hz unreliable telemetry tick
     this.lastTelemetrySentMs = now;
     this.localSeq++;
 
@@ -645,9 +646,13 @@ export class MultiplayerRoomManager {
     const latest = this.remoteSnaps.get(car.remotePeerId);
     if (!latest) return;
 
+    // Adaptive jitter buffer based on measured inter-packet interval (prevents buffer underruns on 20-30fps peers!)
+    const avgInt = this.remoteAvgIntervalMs.get(car.remotePeerId) ?? 38;
+    const jitterBufMs = Math.max(85, Math.min(210, avgInt * 2.2));
+
     // Interpolate strictly on SENDER's monotonic clock (never erratic local arrival timestamps!)
     const offset = this.remoteClockOffsets.get(car.remotePeerId) ?? (performance.now() - latest.senderTimeMs);
-    const renderSenderMs = (performance.now() - offset) - 90; // 90ms jitter buffer on sender timeline
+    const renderSenderMs = (performance.now() - offset) - jitterBufMs;
 
     let s0: RemoteCarSnap | null = null;
     let s1: RemoteCarSnap | null = null;
@@ -698,33 +703,60 @@ export class MultiplayerRoomManager {
       targetSteer = oldest.steer;
       targetRpm = oldest.rpm;
     } else {
-      // Buffer underrun: gentle continuous extrapolation on sender timeline (capped at 120ms)
-      const extSec = Math.min(0.12, Math.max(0, (renderSenderMs - latest.senderTimeMs) * 0.001));
-      tx = latest.targetPos.x + latest.vel.x * extSec;
+      // Buffer underrun: short exponentially-decayed extrapolation using REAL measured wall-clock velocity
+      // (prevents overshooting & backward teleporting when a peer lags!)
+      const rawExtSec = Math.max(0, (renderSenderMs - latest.senderTimeMs) * 0.001);
+      const extSec = 0.055 * (1 - Math.exp(-rawExtSec / 0.055));
+      let evx = latest.vel.x;
+      let evz = latest.vel.z;
+      if (buf && buf.length >= 2) {
+        const bPrev = buf[buf.length - 2];
+        const bCurr = buf[buf.length - 1];
+        const dtSnap = (bCurr.senderTimeMs - bPrev.senderTimeMs) * 0.001;
+        if (dtSnap > 0.008 && dtSnap < 0.5) {
+          evx = (bCurr.targetPos.x - bPrev.targetPos.x) / dtSnap;
+          evz = (bCurr.targetPos.z - bPrev.targetPos.z) / dtSnap;
+        }
+      }
+      tx = latest.targetPos.x + evx * extSec;
       ty = latest.targetPos.y;
-      tz = latest.targetPos.z + latest.vel.z * extSec;
-      car.vel.copy(latest.vel);
+      tz = latest.targetPos.z + evz * extSec;
+      car.vel.set(evx, 0, evz);
     }
 
-    // Critically-damped positional convergence (snap only on teleport > 25m)
-    const errSq = (tx - car.pos.x) * (tx - car.pos.x) + (tz - car.pos.z) * (tz - car.pos.z);
-    if (errSq > 625) {
+    // Smooth positional convergence with anti-backward-snap guard (snap only on teleport > 18m)
+    const errX = tx - car.pos.x;
+    const errZ = tz - car.pos.z;
+    const errSq = errX * errX + errZ * errZ;
+    if (errSq > 324) {
       car.pos.set(tx, ty, tz);
     } else {
-      const blend = 1 - Math.exp(-dt * 18);
-      car.pos.x += (tx - car.pos.x) * blend;
+      const blend = 1 - Math.exp(-dt * 16);
+      const fwdX = Math.sin(car.yaw);
+      const fwdZ = Math.cos(car.yaw);
+      const fwdErr = errX * fwdX + errZ * fwdZ;
+      if (car.speed > 4 && fwdErr < 0 && fwdErr > -6.0) {
+        // Target is slightly behind due to jitter: absorb smoothly laterally & dampen longitudinal pull
+        // so the car NEVER visually reverses / teleports backwards!
+        const latErrX = errX - fwdX * fwdErr;
+        const latErrZ = errZ - fwdZ * fwdErr;
+        car.pos.x += (latErrX + fwdX * fwdErr * 0.22) * blend;
+        car.pos.z += (latErrZ + fwdZ * fwdErr * 0.22) * blend;
+      } else {
+        car.pos.x += errX * blend;
+        car.pos.z += errZ * blend;
+      }
       car.pos.y += (ty - car.pos.y) * blend;
-      car.pos.z += (tz - car.pos.z) * blend;
     }
 
     // Shortest-angle yaw interpolation
     let dyaw = targetYaw - car.yaw;
     while (dyaw > Math.PI) dyaw -= Math.PI * 2;
     while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-    car.yaw += dyaw * (1 - Math.exp(-dt * 18));
+    car.yaw += dyaw * (1 - Math.exp(-dt * 16));
 
     car.speed = targetSpeed;
-    car.steerInput += (targetSteer - car.steerInput) * Math.min(1, dt * 20);
+    car.steerInput += (targetSteer - car.steerInput) * (1 - Math.exp(-dt * 18));
     car.throttleInput = latest.throttle;
     car.brakeInput = latest.brake;
     car.gear = latest.gear;
@@ -1049,6 +1081,7 @@ export class MultiplayerRoomManager {
       this.remoteSnaps.clear();
       this.remoteBuffers.clear();
       this.remoteClockOffsets.clear();
+      this.remoteAvgIntervalMs.clear();
       this.waitingForSync = true;
       this.onRaceStart?.(pkt);
       return;
@@ -1089,13 +1122,18 @@ export class MultiplayerRoomManager {
       if (prev && pkt.seq <= prev.seq) return;
       const nowMs = performance.now();
       const senderTimeMs = typeof pkt.ts === 'number' && Number.isFinite(pkt.ts) ? pkt.ts : nowMs;
+      if (prev) {
+        const dtInt = Math.max(12, Math.min(250, senderTimeMs - prev.senderTimeMs));
+        const curAvg = this.remoteAvgIntervalMs.get(pkt.peerId) ?? dtInt;
+        this.remoteAvgIntervalMs.set(pkt.peerId, curAvg + (dtInt - curAvg) * 0.18);
+      }
       const measuredOffset = nowMs - senderTimeMs;
       const prevOffset = this.remoteClockOffsets.get(pkt.peerId);
       if (prevOffset === undefined || Math.abs(measuredOffset - prevOffset) > 1500) {
         this.remoteClockOffsets.set(pkt.peerId, measuredOffset);
       } else {
         // Gentle low-pass clock sync (bias slightly toward minimum RTT so delayed packets never pull clock backwards)
-        const rate = measuredOffset < prevOffset ? 0.12 : 0.015;
+        const rate = measuredOffset < prevOffset ? 0.10 : 0.012;
         this.remoteClockOffsets.set(pkt.peerId, prevOffset + (measuredOffset - prevOffset) * rate);
       }
 

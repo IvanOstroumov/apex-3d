@@ -265,17 +265,22 @@ export function buildTrack(
   const asphaltPBR = getAsphaltPBR(trackCfg.theme, renderWeather);
   const scannedAsphalt = fh6Assets.pbr.get('asphalt');
   const isWetRoad = renderWeather === 'rain' || weather === 'dynamic';
-  const asphaltMat = new THREE.MeshStandardMaterial({
-    map: scannedAsphalt ? scannedAsphalt.albedo : asphaltPBR.map,
-    normalMap: scannedAsphalt ? scannedAsphalt.normal : asphaltPBR.normalMap,
-    normalScale: new THREE.Vector2(1.15, 1.15),
-    roughnessMap: scannedAsphalt ? scannedAsphalt.orm : asphaltPBR.roughnessMap,
-    roughness: renderWeather === 'rain' ? 0.28 : 0.78,
-    metalness: renderWeather === 'rain' ? 0.36 : 0.10,
-    envMapIntensity: renderWeather === 'rain' || trackCfg.theme === 'city' ? 2.15 : 1.05
-  });
+  const useFastAsphalt = quality === 'low' && !isWetRoad && trackCfg.theme !== 'city';
+  const asphaltMat: THREE.Material = useFastAsphalt
+    ? new THREE.MeshLambertMaterial({
+        map: scannedAsphalt ? scannedAsphalt.albedo : asphaltPBR.map
+      })
+    : new THREE.MeshStandardMaterial({
+        map: scannedAsphalt ? scannedAsphalt.albedo : asphaltPBR.map,
+        normalMap: scannedAsphalt ? scannedAsphalt.normal : asphaltPBR.normalMap,
+        normalScale: new THREE.Vector2(1.15, 1.15),
+        roughnessMap: scannedAsphalt ? scannedAsphalt.orm : asphaltPBR.roughnessMap,
+        roughness: renderWeather === 'rain' ? 0.28 : 0.78,
+        metalness: renderWeather === 'rain' ? 0.36 : 0.10,
+        envMapIntensity: renderWeather === 'rain' || trackCfg.theme === 'city' ? 2.15 : 1.05
+      });
 
-  // World-space 2K scanned Asphalt031 stochastic blend + rubbered groove + markings + specular wet puddles!
+  // World-space 2K scanned Asphalt031 single-fetch + rubbered groove + markings + specular wet puddles!
   asphaltMat.onBeforeCompile = (shader) => {
     shader.uniforms.uScanAsphalt = { value: scannedAsphalt ? scannedAsphalt.albedo : asphaltPBR.map };
     shader.uniforms.uHasScanAsphalt = { value: scannedAsphalt ? 1.0 : 0.0 };
@@ -291,9 +296,6 @@ export function buildTrack(
       `#include <uv_vertex>
        vRawRoadUv = uv;
        vRoadWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;`
-    ).replace(
-      '#include <normalmap_pars_vertex>',
-      `#include <normalmap_pars_vertex>`
     );
 
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -319,59 +321,61 @@ export function buildTrack(
        }`
     ).replace(
       '#include <map_fragment>',
-      `#include <map_fragment>
+      `${scannedAsphalt ? '' : '#include <map_fragment>'}
        float uLat = vRawRoadUv.x;
-       // Dual-scale world-space 2K photogrammetry asphalt sample (zero stretching along curves!)
+       // Single-pass world-space 2K photogrammetry asphalt sample (skips redundant UV map fetch!)
        if (uHasScanAsphalt > 0.5) {
-         vec3 scanFine = texture2D(uScanAsphalt, vRoadWorldPos.xz * 0.34).rgb;
-         vec3 scanMid  = texture2D(uScanAsphalt, vRoadWorldPos.xz * 0.11 + vec2(0.37, 0.61)).rgb;
-         diffuseColor.rgb = mix(scanFine, scanMid, 0.38) * 0.44;
+         vec3 scanFine = texture2D(uScanAsphalt, vRoadWorldPos.xz * 0.28).rgb;
+         diffuseColor.rgb = scanFine * 0.44;
+       } else {
+         float micro1 = roadNoise(vRoadWorldPos.xz * 22.0);
+         diffuseColor.rgb *= (0.82 + micro1 * 0.22);
        }
-       float micro1 = roadNoise(vRoadWorldPos.xz * 22.0);
-       float micro2 = roadNoise(vRoadWorldPos.xz * 78.0);
-       float macroPatch = roadNoise(vRoadWorldPos.xz * 0.14);
-       float crackWave = abs(roadNoise(vRoadWorldPos.xz * 1.65 + vec2(micro1 * 0.35)) - 0.5);
-       float microCrack = 1.0 - smoothstep(0.0, 0.022, crackWave) * 0.42;
-       diffuseColor.rgb *= (0.78 + micro1 * 0.16 + micro2 * 0.12 + macroPatch * 0.14) * microCrack;
 
-       // Dual polished rubbered-in tire tracks (Real-Road groove), outer marbles & central bitumen tar seam
+       // Dual polished rubbered-in tire tracks (Real-Road groove) & central bitumen tar seam
        float grooveL = exp(-pow((uLat - 0.28) * 6.2, 2.0));
        float grooveR = exp(-pow((uLat - 0.72) * 6.2, 2.0));
        float rubberGroove = clamp(grooveL + grooveR, 0.0, 1.0);
        float tarSeam = exp(-pow((uLat - 0.50) * 145.0, 2.0));
-       float outerDust = smoothstep(0.38, 0.48, abs(uLat - 0.5)) * (0.5 + 0.5 * micro2);
-       diffuseColor.rgb *= (1.0 - rubberGroove * 0.36 - tarSeam * 0.40 - outerDust * 0.14);
+       float outerDust = smoothstep(0.38, 0.48, abs(uLat - 0.5));
+       diffuseColor.rgb *= (1.0 - rubberGroove * 0.34 - tarSeam * 0.38 - outerDust * 0.10);
 
-       // Wet-asphalt darkening in mirror-puddle depressions
-       float puddleField = smoothstep(0.56, 0.76, roadNoise(vRoadWorldPos.xz * 0.085)) * uWetRoad;
-       diffuseColor.rgb *= (1.0 - puddleField * 0.42);
+       // Wet-asphalt darkening ONLY when track is wet
+       if (uWetRoad > 0.02) {
+         float puddleField = smoothstep(0.56, 0.76, roadNoise(vRoadWorldPos.xz * 0.085)) * uWetRoad;
+         diffuseColor.rgb *= (1.0 - puddleField * 0.42);
+       }
 
-       // Razor-sharp analytical white edge lines + weathered Forza Horizon dashed center lane marking!
+       // Razor-sharp analytical white edge lines + weathered dashed center lane marking
        float leftLine = smoothstep(0.016, 0.019, uLat) * (1.0 - smoothstep(0.036, 0.039, uLat));
        float rightLine = smoothstep(0.961, 0.964, uLat) * (1.0 - smoothstep(0.981, 0.984, uLat));
        float centerBand = smoothstep(0.494, 0.496, uLat) * (1.0 - smoothstep(0.504, 0.506, uLat));
        float centerDash = smoothstep(0.15, 0.22, sin(vRawRoadUv.y * 540.0));
        float whiteLine = max(max(leftLine, rightLine), centerBand * centerDash * 0.78);
-       float tireScuff = (0.72 + 0.28 * micro1) * (1.0 - rubberGroove * 0.28);
+       float tireScuff = 0.86 * (1.0 - rubberGroove * 0.28);
        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.64, 0.68) * tireScuff, whiteLine * 0.92);`
-    ).replace(
-      '#include <roughnessmap_fragment>',
-      `#include <roughnessmap_fragment>
-       float uLatR = vRawRoadUv.x;
-       float rGroove = clamp(exp(-pow((uLatR - 0.28) * 6.2, 2.0)) + exp(-pow((uLatR - 0.72) * 6.2, 2.0)), 0.0, 1.0);
-       float puddleSpec = smoothstep(0.56, 0.76, roadNoise(vRoadWorldPos.xz * 0.085)) * uWetRoad;
-       roughnessFactor = mix(roughnessFactor * (1.0 - rGroove * 0.48), 0.045, puddleSpec * 0.92);`
     );
+
+    if (!useFastAsphalt) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+         float uLatR = vRawRoadUv.x;
+         float rGroove = clamp(exp(-pow((uLatR - 0.28) * 6.2, 2.0)) + exp(-pow((uLatR - 0.72) * 6.2, 2.0)), 0.0, 1.0);
+         roughnessFactor *= (1.0 - rGroove * 0.48);
+         if (uWetRoad > 0.02) {
+           float puddleSpec = smoothstep(0.56, 0.76, roadNoise(vRoadWorldPos.xz * 0.085)) * uWetRoad;
+           roughnessFactor = mix(roughnessFactor, 0.045, puddleSpec * 0.92);
+         }`
+      );
+    }
   };
   group.add(buildRibbon(-halfW, halfW, ASPHALT_Y_OFFSET, 1, totalLength / 8.0, asphaltMat, true));
 
   // ---------- 5. 3D RAISED BICOLORE SERRATED CURBS + TIRE SKID WEATHERING SHADER ----------
   const curbTex = getCurbTexture(trackCfg.curbColors);
-  const curbMat = new THREE.MeshStandardMaterial({
-    map: curbTex,
-    roughness: 0.62,
-    metalness: 0.06,
-    envMapIntensity: 0.85
+  const curbMat = new THREE.MeshLambertMaterial({
+    map: curbTex
   });
   curbMat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader.replace(
@@ -394,11 +398,9 @@ export function buildTrack(
     ).replace(
       '#include <map_fragment>',
       `#include <map_fragment>
-       float cGrain = curbHash(floor(vCurbWorldPos.xz * 45.0));
-       // Darken excessive brightness & add black rubber tire scuff marks along inner curb edge
        float edgeDist = min(vCurbUv.x, 1.0 - vCurbUv.x);
        float rubberScuff = smoothstep(0.45, 0.0, edgeDist) * (0.45 + 0.55 * curbHash(floor(vCurbWorldPos.xz * 6.0)));
-       diffuseColor.rgb *= (0.72 + cGrain * 0.14) * (1.0 - rubberScuff * 0.48);`
+       diffuseColor.rgb *= 0.78 * (1.0 - rubberScuff * 0.48);`
     );
   };
   const curbWidth = 1.45;
@@ -409,7 +411,7 @@ export function buildTrack(
   const runoffPBR = getTerrainPBR(trackCfg.theme);
   const scanGrass = fh6Assets.pbr.get(trackCfg.theme === 'desert' ? 'sand' : 'grass');
   const scanRock = fh6Assets.pbr.get('rock');
-  const applyWorldGrassShader = (mat: THREE.MeshStandardMaterial, isApron: boolean) => {
+  const applyWorldGrassShader = (mat: THREE.MeshLambertMaterial, isApron: boolean) => {
     if (trackCfg.theme === 'city') return;
     const isDesert = trackCfg.theme === 'desert';
     mat.onBeforeCompile = (shader) => {
@@ -455,46 +457,36 @@ export function buildTrack(
          }`
       ).replace(
         '#include <map_fragment>',
-        `#include <map_fragment>
-         vec2 wp = vGrassWorldPos.xz;
+        `vec2 wp = vGrassWorldPos.xz;
          float nMacro = gNoise(wp * 0.045);
-         float nMid = gNoise(wp * 0.38);
-         float nFine = gNoise(wp * 18.0);
-         vec3 scanA = texture2D(uScanGround, wp * 0.22).rgb;
-         vec3 scanB = texture2D(uScanGround, wp * 0.075 + vec2(0.41, 0.19)).rgb;
-         vec3 scanCol = mix(scanA, scanB, 0.42);
+         vec3 scanCol = texture2D(uScanGround, wp * 0.16).rgb;
          ${isDesert ? `
            vec3 sandDark = vec3(0.24, 0.14, 0.06);
            vec3 sandLight = vec3(0.46, 0.29, 0.14);
            float ripple = sin(wp.x * 1.4 + sin(wp.y * 0.7) * 2.0) * 0.5 + 0.5;
-           vec3 col = mix(sandDark, sandLight, nMacro * 0.55 + ripple * 0.25 + nFine * 0.20);
+           vec3 col = mix(sandDark, sandLight, nMacro * 0.65 + ripple * 0.35);
            if (uHasScans > 0.5) col = mix(col, scanCol * vec3(1.08, 0.88, 0.66), 0.68);
            diffuseColor.rgb = col;
          ` : `
-           // Forza Horizon 6 Photogrammetry Meadow Grass + Slope-Blended Craggy Cliff Rock!
+           // Fast single-fetch Forza Photogrammetry Meadow Grass + Slope-Blended Cliff Rock
            vec3 grassDeep = vec3(0.015, 0.036, 0.009);
-           vec3 grassLush = vec3(0.032, 0.070, 0.016);
-           vec3 grassSun  = vec3(0.072, 0.108, 0.026);
+           vec3 grassLush = vec3(0.036, 0.078, 0.018);
            vec3 soilCol   = vec3(0.044, 0.032, 0.018);
            float mowStripe = smoothstep(-0.25, 0.25, sin((wp.x * 0.7 + wp.y * 0.7) * 0.42));
-           vec3 col = mix(grassDeep, grassLush, nMacro * 0.68 + mowStripe * 0.22);
-           col = mix(col, grassSun, nMid * 0.46);
+           vec3 col = mix(grassDeep, grassLush, nMacro * 0.72 + mowStripe * 0.24);
            if (uHasScans > 0.5) {
-             // Multiply real scanned Grass004 blade texture detail while preserving rich Forza emerald tone
              col = mix(col, scanCol * vec3(0.32, 0.44, 0.24) * (0.72 + nMacro * 0.52), 0.72);
-             // Triplanar-like slope & altitude rock cliff blend on hillsides!
              float slope = 1.0 - clamp(vGrassWorldNorm.y, 0.0, 1.0);
-             float rockMask = smoothstep(0.16, 0.42, slope + max(0.0, vGrassWorldPos.y - 18.0) * 0.006);
-             if (rockMask > 0.01) {
+             float rockMask = smoothstep(0.18, 0.42, slope + max(0.0, vGrassWorldPos.y - 18.0) * 0.006);
+             if (rockMask > 0.02) {
                vec3 rockSample = texture2D(uScanRock, wp * 0.09 + vGrassWorldPos.xy * 0.05).rgb * 0.52;
                col = mix(col, rockSample, rockMask);
              }
            }
-           col = mix(col, soilCol, smoothstep(0.66, 0.90, nMid) * 0.34);
            ${isApron ? `
              float edgeMin = min(vGrassUv.x, 1.0 - vGrassUv.x);
              float gravelWear = exp(-pow(edgeMin * 7.5, 2.0));
-             col = mix(col, soilCol * (0.75 + nFine * 0.45), gravelWear * 0.56);
+             col = mix(col, soilCol * 0.92, gravelWear * 0.52);
              float edgeAO = smoothstep(0.0, 0.12, edgeMin);
              col *= (0.58 + 0.42 * edgeAO);
            ` : ''}
@@ -504,13 +496,8 @@ export function buildTrack(
     };
   };
 
-  const runoffMat = new THREE.MeshStandardMaterial({
-    map: scanGrass ? scanGrass.albedo : runoffPBR.map,
-    normalMap: scanGrass ? scanGrass.normal : runoffPBR.normalMap,
-    normalScale: new THREE.Vector2(1.15, 1.15),
-    roughnessMap: scanGrass ? scanGrass.orm : undefined,
-    roughness: 0.92,
-    metalness: 0.02
+  const runoffMat = new THREE.MeshLambertMaterial({
+    map: scanGrass ? scanGrass.albedo : runoffPBR.map
   });
   applyWorldGrassShader(runoffMat, true);
   const wallOff = trackCfg.wallOffset;
@@ -525,13 +512,8 @@ export function buildTrack(
   const sponsorTex = getSponsorBoardTexture();
   const scanStoneWall = fh6Assets.pbr.get('stonewall');
   const isCountryTheme = trackCfg.theme === 'monza' || trackCfg.theme === 'alpine';
-  const barrierMat = new THREE.MeshStandardMaterial({
-    map: sponsorTex,
-    normalMap: isCountryTheme && scanStoneWall ? scanStoneWall.normal : undefined,
-    normalScale: new THREE.Vector2(1.25, 1.25),
-    roughness: isCountryTheme ? 0.82 : 0.48,
-    metalness: isCountryTheme ? 0.06 : 0.22,
-    envMapIntensity: isCountryTheme ? 0.90 : 1.1
+  const barrierMat = new THREE.MeshLambertMaterial({
+    map: sponsorTex
   });
 
   if (isCountryTheme) {
@@ -581,12 +563,10 @@ export function buildTrack(
   }
 
   const fenceTex = getCatchFenceTexture();
-  const fenceMat = new THREE.MeshStandardMaterial({
+  const fenceMat = new THREE.MeshLambertMaterial({
     map: fenceTex,
     transparent: true,
     alphaTest: 0.08,
-    roughness: 0.45,
-    metalness: 0.65,
     side: THREE.DoubleSide
   });
 
@@ -714,7 +694,7 @@ export function buildTrack(
     geo.setIndex(indices);
     geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, barrierMat);
-    m.castShadow = true;
+    m.castShadow = false;
     m.receiveShadow = true;
     group.add(m);
 
@@ -744,13 +724,13 @@ export function buildTrack(
     stParts.push(overhangArm);
     const stGeo = mergeGeometries(stParts, false)!;
     stParts.forEach((g) => g.dispose());
-    const stMat = new THREE.MeshStandardMaterial({ color: '#586270', metalness: 0.78, roughness: 0.32 });
+    const stMat = new THREE.MeshLambertMaterial({ color: '#586270' });
     const stInst = new THREE.InstancedMesh(stGeo, stMat, stanchionTransforms.length);
     stanchionTransforms.forEach((mat4, idx) => stInst.setMatrixAt(idx, mat4));
     group.add(stInst);
   }
 
-  // Instanced 3D Countryside Split-Oak Wooden Post-and-Rail Fences (Forza Horizon 4 British/Parkland Timber Fence!)
+  // Instanced 3D Countryside Split-Oak Wooden Post-and-Rail Fences
   if (woodenFenceTransforms.length > 0) {
     const wfParts: THREE.BufferGeometry[] = [];
     for (const zOff of [-1.65, 1.65]) {
@@ -769,18 +749,17 @@ export function buildTrack(
     }
     const wfGeo = mergeGeometries(wfParts, false)!;
     wfParts.forEach((g) => g.dispose());
-    const wfMat = new THREE.MeshStandardMaterial({ color: '#4f3a27', roughness: 0.92, metalness: 0.02 });
+    const wfMat = new THREE.MeshLambertMaterial({ color: '#4f3a27' });
     const wfInst = new THREE.InstancedMesh(wfGeo, wfMat, woodenFenceTransforms.length);
-    wfInst.castShadow = true;
+    wfInst.castShadow = false;
     wfInst.receiveShadow = true;
     woodenFenceTransforms.forEach((mat4, idx) => wfInst.setMatrixAt(idx, mat4));
     group.add(wfInst);
   }
 
   if (trackCfg.theme === 'alpine' || trackCfg.theme === 'city') {
-    const skirtMat = new THREE.MeshStandardMaterial({
+    const skirtMat = new THREE.MeshLambertMaterial({
       color: trackCfg.theme === 'alpine' ? '#525860' : '#232833',
-      roughness: 0.9,
       side: THREE.DoubleSide
     });
     const buildSkirt = (latOffset: number) => {
@@ -818,7 +797,7 @@ export function buildTrack(
 
   const finishPlane = new THREE.Mesh(
     new THREE.PlaneGeometry(trackCfg.trackWidth - 0.6, 3.2),
-    new THREE.MeshStandardMaterial({ map: getCheckeredTexture(), roughness: 0.72 })
+    new THREE.MeshLambertMaterial({ map: getCheckeredTexture() })
   );
   finishPlane.rotation.x = -Math.PI / 2;
   finishPlane.rotation.z = -startYaw;
@@ -858,7 +837,7 @@ export function buildTrack(
     group.add(new THREE.Mesh(mergedGridGeo, new THREE.MeshBasicMaterial({ color: '#f4f7fb' })));
   }
 
-  // Architectural 3D Tubular Steel Space-Frame Start Gantry (open Warren truss instead of a flat red box!)
+  // Architectural 3D Tubular Steel Space-Frame Start Gantry
   const gantryLights: THREE.MeshStandardMaterial[] = [];
   const gantry = new THREE.Group();
   gantry.position.copy(startSample.pos);
@@ -877,7 +856,6 @@ export function buildTrack(
     gantryStructParts.push(cyl);
   };
 
-  // Left & Right Lattice Support Towers
   for (const side of [-1, 1]) {
     const tx = side * (wallOff + 0.9);
     for (const dz of [-0.65, 0.65]) {
@@ -893,7 +871,6 @@ export function buildTrack(
     }
   }
 
-  // Overhead 3D Open Space-Frame Truss Chords & Diagonal Web Members
   const halfSpan = span * 0.5;
   for (const yChord of [9.6, 11.2]) {
     for (const zChord of [-0.65, 0.65]) {
@@ -914,7 +891,6 @@ export function buildTrack(
     addTrussStrut(new THREE.Vector3(x, 11.2, -0.65), new THREE.Vector3(x, 11.2, 0.65), 0.055);
   }
 
-  // Sleek Central FIA Carbon Timing Board & 5 Start Light Pods
   const timingBoard = new THREE.BoxGeometry(13.2, 1.15, 0.35);
   timingBoard.translate(0, 10.4, -0.68);
   gantryStructParts.push(timingBoard);
@@ -943,13 +919,12 @@ export function buildTrack(
   const mergedGantryStruct = mergeGeometries(gantryStructParts, false)!;
   gantryStructParts.forEach((g) => g.dispose());
   const gantryMesh = new THREE.Mesh(mergedGantryStruct, pillarMat);
-  gantryMesh.castShadow = true;
+  gantryMesh.castShadow = qCfg.shadows;
   gantry.add(gantryMesh);
 
-  // Subtle Rolex / FIA Dark Green & Gold Timing Header Strip
   const banner = new THREE.Mesh(
     new THREE.BoxGeometry(12.8, 0.24, 0.40),
-    new THREE.MeshStandardMaterial({ color: '#0b3822', metalness: 0.5, roughness: 0.25 })
+    new THREE.MeshLambertMaterial({ color: '#0b3822' })
   );
   banner.position.set(0, 10.95, -0.68);
   gantry.add(banner);
@@ -960,7 +935,7 @@ export function buildTrack(
 
   // ---------- 11. PBR ROLLING PARKLAND TERRAIN WITH WORLD-SPACE GRASS SHADER ----------
   const terrainPBR = getTerrainPBR(trackCfg.theme);
-  const groundGeo = new THREE.PlaneGeometry(2600, 2600, 120, 120);
+  const groundGeo = new THREE.PlaneGeometry(2600, 2600, 72, 72);
   groundGeo.rotateX(-Math.PI / 2);
 
   if (trackCfg.theme !== 'city') {
@@ -982,7 +957,6 @@ export function buildTrack(
         }
       }
       const dist = Math.sqrt(minD2);
-      // Wide flat paddock/grandstand clearance around the track so hills never poke up behind the Pit Building!
       const clearance = wallOff + (trackCfg.theme === 'monza' ? 85 : 32);
       if (dist < clearance) {
         gPos.setY(v, nearestY - 0.38);
@@ -996,7 +970,6 @@ export function buildTrack(
           const ridge = Math.pow(Math.min(1, (dist - clearance) / 260), 1.45) * 95;
           hill = nearestY * (1 - smoothBlend * 0.35) + ridge + (Math.sin(gx * 0.014) * Math.cos(gz * 0.015) * 22) * smoothBlend;
         } else {
-          // Gentle natural Parco di Monza parkland undulation (0..7m) with distant outer foothills beyond 520m radius
           const radialOut = Math.max(0, Math.hypot(gx, gz) - 520);
           const outerFoothill = Math.pow(Math.min(1, radialOut / 480), 1.5) * 28;
           hill = outerFoothill + (Math.sin(gx * 0.0075) * Math.cos(gz * 0.0085) * 4.5 + Math.sin(gx * 0.018 - gz * 0.015) * 2.0) * smoothBlend;
@@ -1009,13 +982,8 @@ export function buildTrack(
     groundGeo.translate(0, -0.38, 0);
   }
 
-  const groundMat = new THREE.MeshStandardMaterial({
-    map: scanGrass ? scanGrass.albedo : terrainPBR.map,
-    normalMap: scanGrass ? scanGrass.normal : terrainPBR.normalMap,
-    normalScale: new THREE.Vector2(1.05, 1.05),
-    roughnessMap: scanGrass ? scanGrass.orm : undefined,
-    roughness: 0.92,
-    metalness: 0.02
+  const groundMat = new THREE.MeshLambertMaterial({
+    map: scanGrass ? scanGrass.albedo : terrainPBR.map
   });
   applyWorldGrassShader(groundMat, false);
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
@@ -1029,7 +997,7 @@ export function buildTrack(
   const helicopterGroup = buildTVHelicopter();
   group.add(helicopterGroup);
 
-  const safetyCarGroup = buildSafetyCar();
+  const safetyCarGroup = buildSafetyCar(qCfg.shadows);
   safetyCarGroup.visible = true;
   const scStart = samples[(startIndex + 6) % N];
   const scStandbyLat = Math.min(wallOff - 2.2, halfW + curbWidth + 2.2);
@@ -1046,10 +1014,10 @@ export function buildTrack(
   group.add(safetyCarGroup);
 
   if (trackCfg.theme === 'monza') {
-    addTreesInstancedAAA(group, samples, N, wallOff, halfW + curbWidth, 'deciduous', Math.round(1280 * qCfg.treeMult));
+    addTreesInstancedAAA(group, samples, N, wallOff, halfW + curbWidth, 'deciduous', Math.round(560 * qCfg.treeMult), quality);
     addAlpineMountainRange(group, false);
   } else if (trackCfg.theme === 'alpine') {
-    addTreesInstancedAAA(group, samples, N, wallOff, halfW + curbWidth, 'pine', Math.round(1220 * qCfg.treeMult));
+    addTreesInstancedAAA(group, samples, N, wallOff, halfW + curbWidth, 'pine', Math.round(520 * qCfg.treeMult), quality);
     addAlpineMountainRange(group, true);
   } else if (trackCfg.theme === 'desert') {
     addDesertTowersAndFloodlights(group, samples, N, wallOff);
@@ -1096,12 +1064,14 @@ export function buildTrack(
   const segTangentScratch = new THREE.Vector3();
 
   function queryTrack(worldPos: THREE.Vector3, hintIndex = 0, out: TrackQueryResult | null = null): TrackQueryResult {
-    let bestIdx = ((hintIndex % N) + N) % N;
+    // CRITICAL: NEVER mutate the search center inside the window loop (mutating bestIdx shifts the window backward!)
+    const startCenter = ((hintIndex % N) + N) % N;
+    let bestIdx = startCenter;
     let bestDistSq = Infinity;
 
     const windowRadius = 26;
     for (let k = -windowRadius; k <= windowRadius; k++) {
-      const idx = (bestIdx + k + N) % N;
+      const idx = (startCenter + k + N) % N;
       const p = samples[idx].pos;
       const dx = worldPos.x - p.x;
       const dz = worldPos.z - p.z;
@@ -1113,7 +1083,7 @@ export function buildTrack(
     }
 
     if (bestDistSq > 1800) {
-      for (let i = 0; i < N; i += 3) {
+      for (let i = 0; i < N; i++) {
         const p = samples[i].pos;
         const dx = worldPos.x - p.x;
         const dz = worldPos.z - p.z;
@@ -1554,7 +1524,7 @@ function buildTaperedTubeGeo(
  * Ultra-Realistic CAD-Sculpted Aston Martin Vantage / AMG GT FIA Safety Car
  * Smooth Catmull-Rom widebody hull, teardrop coupe glasshouse, swan-neck GT wing, splitter/diffuser, quad exhausts & forged wheels!
  */
-function buildSafetyCar(): THREE.Group {
+function buildSafetyCar(allowShadow = true): THREE.Group {
   const bodyMat = new THREE.MeshPhysicalMaterial({
     color: '#006b54',
     metalness: 0.80,
@@ -1610,7 +1580,7 @@ function buildSafetyCar(): THREE.Group {
     pCtx.fillText('HORIZON', 128, 34);
     const plateTex = new THREE.CanvasTexture(plateCanvas);
     plateTex.colorSpace = THREE.SRGBColorSpace;
-    const plateMat = new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.32 });
+    const plateMat = new THREE.MeshLambertMaterial({ map: plateTex });
 
     const scMatMap: Record<string, THREE.Material> = {
       SC_Body_Paint: bodyMat,
@@ -1626,8 +1596,8 @@ function buildSafetyCar(): THREE.Group {
     for (const [mName, geo] of Object.entries(tpl.byMat)) {
       if (mName === 'SC_Plate') continue;
       const mesh = new THREE.Mesh(geo, scMatMap[mName] || carbonMat);
-      mesh.castShadow = mName === 'SC_Body_Paint' || mName === 'SC_Cabin_Glass' || mName === 'SC_Carbon' || mName === 'SC_Tire';
-      mesh.receiveShadow = true;
+      mesh.castShadow = allowShadow && mName === 'SC_Body_Paint';
+      mesh.receiveShadow = allowShadow;
       sc.add(mesh);
     }
     const rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.118), plateMat);
@@ -1664,8 +1634,8 @@ function buildSafetyCar(): THREE.Group {
   }
   const bodyMesh = new THREE.Mesh(mergeGeometries(bodyParts, false)!, bodyMat);
   bodyParts.forEach((g) => g.dispose());
-  bodyMesh.castShadow = true;
-  bodyMesh.receiveShadow = true;
+  bodyMesh.castShadow = allowShadow;
+  bodyMesh.receiveShadow = allowShadow;
   sc.add(bodyMesh);
 
   // 2. Sculpted Teardrop Fastback Glasshouse Cabin
@@ -1678,7 +1648,7 @@ function buildSafetyCar(): THREE.Group {
   ];
   const cabinGeo = buildSmoothLoftedHull(cabinSlices, 30, 18);
   const cabinMesh = new THREE.Mesh(cabinGeo, glassMat);
-  cabinMesh.castShadow = true;
+  cabinMesh.castShadow = false;
   sc.add(cabinMesh);
 
   // 3. Carbon Aero Splitter, Side Skirts, Rear Venturi Diffuser, Grille & Swan-Neck GT Rear Wing
@@ -2167,14 +2137,13 @@ function addTracksideSignsInstanced(
   drsZones: [number, number][]
 ) {
   const boardGeo = new THREE.BoxGeometry(1.88, 0.94, 0.08);
-  const mat150 = new THREE.MeshStandardMaterial({ map: getTrackSignTexture('150', false), roughness: 0.42 });
-  const mat100 = new THREE.MeshStandardMaterial({ map: getTrackSignTexture('100', false), roughness: 0.42 });
-  const mat50 = new THREE.MeshStandardMaterial({ map: getTrackSignTexture('50', false), roughness: 0.42 });
-  const matDrs = new THREE.MeshStandardMaterial({
+  const mat150 = new THREE.MeshLambertMaterial({ map: getTrackSignTexture('150', false) });
+  const mat100 = new THREE.MeshLambertMaterial({ map: getTrackSignTexture('100', false) });
+  const mat50 = new THREE.MeshLambertMaterial({ map: getTrackSignTexture('50', false) });
+  const matDrs = new THREE.MeshLambertMaterial({
     map: getTrackSignTexture('DRS', true),
     emissive: '#00cc66',
-    emissiveIntensity: 0.85,
-    roughness: 0.38
+    emissiveIntensity: 0.85
   });
 
   // Shared 3D Beveled Casing + Twin Ground-Anchored Tubular Steel Support Posts
@@ -2189,7 +2158,7 @@ function addTracksideSignsInstanced(
   }
   const signFrameGeo = mergeGeometries(frameParts, false)!;
   frameParts.forEach((g) => g.dispose());
-  const signFrameMat = new THREE.MeshStandardMaterial({ color: '#39424e', metalness: 0.80, roughness: 0.30 });
+  const signFrameMat = new THREE.MeshLambertMaterial({ color: '#39424e' });
 
   const t150: THREE.Matrix4[] = [];
   const t100: THREE.Matrix4[] = [];
@@ -2226,7 +2195,7 @@ function addTracksideSignsInstanced(
   for (const [arr, mat] of [[t150, mat150], [t100, mat100], [t50, mat50]] as const) {
     if (arr.length === 0) continue;
     const inst = new THREE.InstancedMesh(boardGeo, mat, arr.length);
-    inst.castShadow = true;
+    inst.castShadow = false;
     arr.forEach((m, idx) => inst.setMatrixAt(idx, m));
     group.add(inst);
   }
@@ -2271,13 +2240,13 @@ function addTracksideSignsInstanced(
   }
   if (tDrs.length) {
     const instDrs = new THREE.InstancedMesh(boardGeo, matDrs, tDrs.length);
-    instDrs.castShadow = true;
+    instDrs.castShadow = false;
     tDrs.forEach((m, idx) => instDrs.setMatrixAt(idx, m));
     group.add(instDrs);
   }
   if (allSignFrames.length) {
     const instFrames = new THREE.InstancedMesh(signFrameGeo, signFrameMat, allSignFrames.length);
-    instFrames.castShadow = true;
+    instFrames.castShadow = false;
     allSignFrames.forEach((m, idx) => instFrames.setMatrixAt(idx, m));
     group.add(instFrames);
   }
@@ -2285,6 +2254,7 @@ function addTracksideSignsInstanced(
 
 /**
  * Architectural Grandstands with Real 9-Step 3D Concrete Terraces, Cantilevered Roof Trusses, Pit Complex & Engineer Canopy
+ * Batched by material across all 8 grandstands, pit bays, bridges, and jumbotrons for ultra-low draw calls!
  */
 function addGrandstandsAndPitBuilding(
   group: THREE.Group,
@@ -2294,30 +2264,48 @@ function addGrandstandsAndPitBuilding(
   trackCfg: TrackConfig
 ) {
   const crowdTex = getCrowdTexture();
-  const crowdMat = new THREE.MeshStandardMaterial({ map: crowdTex, roughness: 0.86, metalness: 0.05 });
-  const structMat = new THREE.MeshStandardMaterial({
-    color: trackCfg.theme === 'city' ? '#1a202c' : '#7c8594',
-    metalness: 0.45,
-    roughness: 0.52
+  const crowdMat = new THREE.MeshLambertMaterial({ map: crowdTex });
+  const structMat = new THREE.MeshLambertMaterial({
+    color: trackCfg.theme === 'city' ? '#1a202c' : '#7c8594'
   });
-  const darkCladdingMat = new THREE.MeshStandardMaterial({
-    color: '#1e242d',
-    metalness: 0.68,
-    roughness: 0.34
+  const darkCladdingMat = new THREE.MeshLambertMaterial({
+    color: '#222832'
   });
-  const trussMat = new THREE.MeshStandardMaterial({ color: '#181d26', metalness: 0.82, roughness: 0.28 });
-  const roofMat = new THREE.MeshStandardMaterial({
-    color: trackCfg.theme === 'desert' ? '#e5dfd5' : '#cdd5e0',
-    metalness: 0.35,
-    roughness: 0.42
+  const trussMat = new THREE.MeshLambertMaterial({ color: '#242b36' });
+  const roofMat = new THREE.MeshLambertMaterial({
+    color: trackCfg.theme === 'desert' ? '#e5dfd5' : '#cdd5e0'
   });
-  const roofTrimMat = new THREE.MeshStandardMaterial({
-    color: trackCfg.theme === 'monza' ? '#c81018' : '#1b222c',
-    metalness: 0.65,
-    roughness: 0.30
+  const roofTrimMat = new THREE.MeshLambertMaterial({
+    color: trackCfg.theme === 'monza' ? '#c81018' : '#1b222c'
   });
 
-  // 8 Full-Scale Grandstands at iconic spectator zones (Tribuna Centrale, Prima Variante, Roggia, Lesmo, Ascari, Parabolica)
+  // Batch helper: transforms a BufferGeometry by an Object3D world matrix and appends to bucket
+  const pushGeoXform = (bucket: THREE.BufferGeometry[], g: THREE.BufferGeometry, mat4: THREE.Matrix4) => {
+    const ng = normTrackGeo(g);
+    ng.applyMatrix4(mat4);
+    bucket.push(ng);
+  };
+  const flushBucket = (bucket: THREE.BufferGeometry[], mat: THREE.Material, receiveShadow = false) => {
+    if (!bucket.length) return;
+    const merged = mergeGeometries(bucket, false);
+    bucket.forEach((g) => g.dispose());
+    if (merged) {
+      const m = new THREE.Mesh(merged, mat);
+      m.castShadow = false;
+      m.receiveShadow = receiveShadow;
+      group.add(m);
+    }
+  };
+
+  const bStruct: THREE.BufferGeometry[] = [];
+  const bDark: THREE.BufferGeometry[] = [];
+  const bTrim: THREE.BufferGeometry[] = [];
+  const bCrowd: THREE.BufferGeometry[] = [];
+  const bTruss: THREE.BufferGeometry[] = [];
+  const bRoof: THREE.BufferGeometry[] = [];
+  const xObj = new THREE.Object3D();
+
+  // 8 Full-Scale Grandstands batched into just 6 draw calls total!
   const spots = [
     { idx: 18, side: -1, len: 82 },
     { idx: Math.floor(N * 0.09), side: -1, len: 64 },
@@ -2332,242 +2320,179 @@ function addGrandstandsAndPitBuilding(
   for (const sp of spots) {
     const s = samples[sp.idx % N];
     if (s.isTunnel) continue;
-    const gs = new THREE.Group();
     const dist = wallOff + 12.5;
-    gs.position.set(
+    xObj.position.set(
       s.pos.x + s.right.x * (sp.side * dist),
       s.pos.y,
       s.pos.z + s.right.z * (sp.side * dist)
     );
-    gs.lookAt(s.pos.x, s.pos.y, s.pos.z);
+    xObj.lookAt(s.pos.x, s.pos.y, s.pos.z);
+    xObj.updateMatrix();
+    const M = xObj.matrix;
 
-    // Concrete seating understructure + sculpted raked side wing walls + front glass/steel safety balustrade
-    const concreteBase = new THREE.Mesh(new THREE.BoxGeometry(sp.len + 0.8, 2.0, 10.8), structMat);
-    concreteBase.position.set(0, 1.0, -1.8);
-    gs.add(concreteBase);
+    const concreteBase = new THREE.BoxGeometry(sp.len + 0.8, 2.0, 10.8);
+    concreteBase.translate(0, 1.0, -1.8);
+    pushGeoXform(bStruct, concreteBase, M);
 
     for (const sideX of [-1, 1]) {
-      const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.45, 8.8, 10.6), darkCladdingMat);
-      sideWall.position.set(sideX * (sp.len * 0.5 + 0.2), 4.4, -1.8);
-      gs.add(sideWall);
+      const sideWall = new THREE.BoxGeometry(0.45, 8.8, 10.6);
+      sideWall.translate(sideX * (sp.len * 0.5 + 0.2), 4.4, -1.8);
+      pushGeoXform(bDark, sideWall, M);
     }
 
-    const frontBalustrade = new THREE.Mesh(new THREE.BoxGeometry(sp.len + 0.8, 1.05, 0.32), roofTrimMat);
-    frontBalustrade.position.set(0, 2.35, 3.45);
-    gs.add(frontBalustrade);
+    const frontBalustrade = new THREE.BoxGeometry(sp.len + 0.8, 1.05, 0.32);
+    frontBalustrade.translate(0, 2.35, 3.45);
+    pushGeoXform(bTrim, frontBalustrade, M);
 
-    // 9 Real 3D Stepped Stadium Seating Terraces (Replaces single flat tilted plank!)
-    const nSteps = 9;
-    const stepGeos: THREE.BufferGeometry[] = [];
+    // 7 Stepped Stadium Seating Terraces
+    const nSteps = 7;
     for (let st = 0; st < nSteps; st++) {
       const frac = st / (nSteps - 1);
-      const stepY = 2.15 + st * 0.68;
-      const stepZ = 2.85 - st * 1.02;
-      const bench = new THREE.BoxGeometry(sp.len - 0.1, 0.66, 1.06);
-      // Map UVs cleanly across the stepped terraces
+      const stepY = 2.15 + st * 0.88;
+      const stepZ = 2.85 - st * 1.32;
+      const bench = new THREE.BoxGeometry(sp.len - 0.1, 0.84, 1.36);
       const uvAttr = bench.attributes.uv;
       for (let u = 0; u < uvAttr.count; u++) {
         uvAttr.setY(u, THREE.MathUtils.clamp(frac + uvAttr.getY(u) / nSteps, 0.01, 0.99));
       }
       bench.translate(0, stepY, stepZ);
-      stepGeos.push(normTrackGeo(bench));
+      pushGeoXform(bCrowd, bench, M);
     }
-    const mergedTiers = new THREE.Mesh(mergeGeometries(stepGeos, false)!, crowdMat);
-    stepGeos.forEach((g) => g.dispose());
-    mergedTiers.receiveShadow = true;
-    mergedTiers.castShadow = true;
-    gs.add(mergedTiers);
 
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(sp.len + 1, 11.6, 1.4), darkCladdingMat);
-    backWall.position.set(0, 5.8, -6.9);
-    backWall.castShadow = true;
-    gs.add(backWall);
+    const backWall = new THREE.BoxGeometry(sp.len + 1, 11.6, 1.4);
+    backWall.translate(0, 5.8, -6.9);
+    pushGeoXform(bDark, backWall, M);
 
-    // Architectural Steel Roof Cantilever Pillars, Curved Tapered Beams & Space-Frame Cross-Bracing
-    const trussParts: THREE.BufferGeometry[] = [];
-    const nCols = 7;
+    const nCols = 6;
     for (let k = 0; k < nCols; k++) {
       const xPos = -sp.len * 0.46 + (k / (nCols - 1)) * (sp.len * 0.92);
-      const col = new THREE.CylinderGeometry(0.22, 0.26, 11.6, 10);
+      const col = new THREE.CylinderGeometry(0.22, 0.26, 11.6, 6);
       col.translate(xPos, 5.8, -5.9);
-      trussParts.push(normTrackGeo(col));
+      pushGeoXform(bTruss, col, M);
 
       const mainRib = new THREE.BoxGeometry(0.26, 0.42, 13.8);
       mainRib.rotateX(0.05);
       mainRib.translate(xPos, 11.35, -1.0);
-      trussParts.push(normTrackGeo(mainRib));
+      pushGeoXform(bTruss, mainRib, M);
 
-      // Diagonal cantilever tension & compression struts
-      const diag = new THREE.CylinderGeometry(0.11, 0.11, 5.6, 8);
+      const diag = new THREE.CylinderGeometry(0.11, 0.11, 5.6, 6);
       diag.rotateX(0.74);
       diag.translate(xPos, 9.45, -4.0);
-      trussParts.push(normTrackGeo(diag));
-
-      // Under-roof PA speaker / floodlight pod
-      const lightPod = new THREE.BoxGeometry(0.55, 0.28, 0.42);
-      lightPod.translate(xPos, 10.92, 4.8);
-      trussParts.push(normTrackGeo(lightPod));
+      pushGeoXform(bTruss, diag, M);
     }
-    // Longitudinal purlins tying the roof frame together
-    for (const zPurlin of [-4.5, -0.5, 3.8]) {
-      const purlin = new THREE.CylinderGeometry(0.085, 0.085, sp.len + 1.8, 8);
+    for (const zPurlin of [-4.5, 3.8]) {
+      const purlin = new THREE.CylinderGeometry(0.085, 0.085, sp.len + 1.8, 6);
       purlin.rotateZ(Math.PI * 0.5);
       purlin.translate(0, 11.25 + zPurlin * 0.04, zPurlin);
-      trussParts.push(normTrackGeo(purlin));
+      pushGeoXform(bTruss, purlin, M);
     }
-    const mergedTruss = mergeGeometries(trussParts, false)!;
-    trussParts.forEach((g) => g.dispose());
-    gs.add(new THREE.Mesh(mergedTruss, trussMat));
 
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(sp.len + 2.6, 0.36, 14.0), roofMat);
-    roof.position.set(0, 11.68, -1.1);
-    roof.rotation.x = 0.05;
-    roof.castShadow = true;
-    gs.add(roof);
+    const roof = new THREE.BoxGeometry(sp.len + 2.6, 0.36, 14.0);
+    roof.rotateX(0.05);
+    roof.translate(0, 11.68, -1.1);
+    pushGeoXform(bRoof, roof, M);
 
-    const fascia = new THREE.Mesh(new THREE.BoxGeometry(sp.len + 2.8, 0.52, 0.42), roofTrimMat);
-    fascia.position.set(0, 11.32, 5.75);
-    gs.add(fascia);
-
-    group.add(gs);
+    const fascia = new THREE.BoxGeometry(sp.len + 2.8, 0.52, 0.42);
+    fascia.translate(0, 11.32, 5.75);
+    pushGeoXform(bTrim, fascia, M);
   }
 
-  // Modern FIA Paddock Club & Pit Lane Garage Complex (Architectural Brushed Steel, Dark Tinted Glass & Recessed Bays)
+  // Modern FIA Paddock Club & Pit Lane Garage Complex (merged into the same shared architecture buckets!)
   const pitSample = samples[26];
   if (!pitSample.isTunnel) {
-    const pitGroup = new THREE.Group();
     const dist = wallOff + 11.0;
-    pitGroup.position.set(
+    xObj.position.set(
       pitSample.pos.x + pitSample.right.x * dist,
       pitSample.pos.y,
       pitSample.pos.z + pitSample.right.z * dist
     );
-    pitGroup.lookAt(pitSample.pos.x, pitSample.pos.y, pitSample.pos.z);
+    xObj.lookAt(pitSample.pos.x, pitSample.pos.y, pitSample.pos.z);
+    xObj.updateMatrix();
+    const M = xObj.matrix;
 
-    // Main 2-story Paddock Hospitality Building in architectural anthracite & brushed aluminum
-    const mainBox = new THREE.Mesh(new THREE.BoxGeometry(78, 9.2, 11.5), darkCladdingMat);
-    mainBox.position.set(0, 4.6, -4.5);
-    mainBox.castShadow = true;
-    pitGroup.add(mainBox);
+    const mainBox = new THREE.BoxGeometry(78, 9.2, 11.5);
+    mainBox.translate(0, 4.6, -4.5);
+    pushGeoXform(bDark, mainBox, M);
 
-    // Horizontal architectural concrete floor slabs & upper VIP terrace overhang
-    const midSlab = new THREE.Mesh(new THREE.BoxGeometry(79.4, 0.65, 12.8), structMat);
-    midSlab.position.set(0, 4.65, -4.0);
-    pitGroup.add(midSlab);
+    const midSlab = new THREE.BoxGeometry(79.4, 0.65, 12.8);
+    midSlab.translate(0, 4.65, -4.0);
+    pushGeoXform(bStruct, midSlab, M);
 
-    const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(80.8, 0.72, 14.2), roofMat);
-    roofSlab.position.set(0, 9.4, -3.8);
-    roofSlab.castShadow = true;
-    pitGroup.add(roofSlab);
+    const roofSlab = new THREE.BoxGeometry(80.8, 0.72, 14.2);
+    roofSlab.translate(0, 9.4, -3.8);
+    pushGeoXform(bRoof, roofSlab, M);
 
-    const roofFascia = new THREE.Mesh(new THREE.BoxGeometry(81.0, 0.55, 0.48), roofTrimMat);
-    roofFascia.position.set(0, 9.4, 3.15);
-    pitGroup.add(roofFascia);
+    const roofFascia = new THREE.BoxGeometry(81.0, 0.55, 0.48);
+    roofFascia.translate(0, 9.4, 3.15);
+    pushGeoXform(bTrim, roofFascia, M);
 
-    // Reflective Dark Tinted VIP Curtain-Wall Glass with Vertical Steel Mullions & Balcony Railings
-    const vipGlass = new THREE.Mesh(
-      new THREE.BoxGeometry(76.4, 3.6, 0.35),
-      new THREE.MeshPhysicalMaterial({
-        color: '#08131f',
-        metalness: 0.92,
-        roughness: 0.08,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.06
-      })
-    );
-    vipGlass.position.set(0, 6.9, 1.25);
-    pitGroup.add(vipGlass);
+    const vipGlassGeo = new THREE.BoxGeometry(76.4, 3.6, 0.35);
+    vipGlassGeo.translate(0, 6.9, 1.25);
+    vipGlassGeo.applyMatrix4(M);
+    group.add(new THREE.Mesh(
+      vipGlassGeo,
+      new THREE.MeshStandardMaterial({ color: '#08131f', metalness: 0.92, roughness: 0.10, envMapIntensity: 1.5 })
+    ));
 
-    const mullionParts: THREE.BufferGeometry[] = [];
     for (let m = -36; m <= 36; m += 3.6) {
       const mul = new THREE.BoxGeometry(0.16, 3.8, 0.52);
       mul.translate(m, 6.9, 1.28);
-      mullionParts.push(normTrackGeo(mul));
+      pushGeoXform(bTruss, mul, M);
     }
-    const mergedMullions = mergeGeometries(mullionParts, false)!;
-    mullionParts.forEach((g) => g.dispose());
-    pitGroup.add(new THREE.Mesh(mergedMullions, trussMat));
 
-    // 6 Realistic Recessed Dark Garage Bays with Warm Interior Tungsten Work Lights & Articulated Overhead Pit Booms
-    const garageInteriorMat = new THREE.MeshStandardMaterial({
-      color: '#090c12',
-      roughness: 0.75,
-      metalness: 0.25
-    });
+    const garageInteriorMat = new THREE.MeshStandardMaterial({ color: '#090c12', roughness: 0.75, metalness: 0.25 });
     const warmCeilingLightMat = new THREE.MeshStandardMaterial({
       color: '#fff4e0',
       emissive: '#ffcf86',
       emissiveIntensity: 0.85,
       roughness: 0.3
     });
-
+    const bGarage: THREE.BufferGeometry[] = [];
+    const bLights: THREE.BufferGeometry[] = [];
     for (let b = 0; b < 6; b++) {
       const bx = (b - 2.5) * 12.2;
-      const bayRecess = new THREE.Mesh(new THREE.BoxGeometry(9.8, 4.1, 0.6), garageInteriorMat);
-      bayRecess.position.set(bx, 2.05, 1.15);
-      pitGroup.add(bayRecess);
+      const bayRecess = new THREE.BoxGeometry(9.8, 4.1, 0.6);
+      bayRecess.translate(bx, 2.05, 1.15);
+      pushGeoXform(bGarage, bayRecess, M);
 
-      const lightStrip = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.28, 0.68), warmCeilingLightMat);
-      lightStrip.position.set(bx, 3.85, 1.18);
-      pitGroup.add(lightStrip);
+      const lightStrip = new THREE.BoxGeometry(8.4, 0.28, 0.68);
+      lightStrip.translate(bx, 3.85, 1.18);
+      pushGeoXform(bLights, lightStrip, M);
 
-      // Articulated Twin Overhead Pit-Stop Pneumatic Boom Arms + Hanging Air Hoses
-      const boomParts: THREE.BufferGeometry[] = [];
       for (const ox of [-1.6, 1.6]) {
-        const arm = new THREE.CylinderGeometry(0.065, 0.085, 4.4, 8);
+        const arm = new THREE.CylinderGeometry(0.065, 0.085, 4.4, 6);
         arm.rotateX(Math.PI * 0.5);
         arm.translate(bx + ox, 4.22, 3.2);
-        boomParts.push(normTrackGeo(arm));
-
-        const hose = new THREE.CylinderGeometry(0.022, 0.022, 1.35, 6);
-        hose.translate(bx + ox, 3.55, 5.15);
-        boomParts.push(normTrackGeo(hose));
+        pushGeoXform(bTruss, arm, M);
       }
-      pitGroup.add(new THREE.Mesh(mergeGeometries(boomParts, false)!, trussMat));
-      boomParts.forEach((g) => g.dispose());
     }
+    flushBucket(bGarage, garageInteriorMat);
+    flushBucket(bLights, warmCeilingLightMat);
 
-    // Sculpted 3D Pit-Wall Engineer Timing Pratendeck Canopy (tubular pillars + curved roof + multi-screen OLED bank)
-    const pwParts: THREE.BufferGeometry[] = [];
+    // Pit-Wall Engineer Canopy
     const pwRoof = new THREE.BoxGeometry(40.5, 0.18, 2.15);
     pwRoof.rotateX(-0.12);
     pwRoof.translate(0, 2.65, 9.15);
-    pwParts.push(normTrackGeo(pwRoof));
-
+    pushGeoXform(bTruss, pwRoof, M);
     const pwDesk = new THREE.BoxGeometry(39.2, 0.92, 0.95);
     pwDesk.translate(0, 0.65, 9.25);
-    pwParts.push(normTrackGeo(pwDesk));
-
+    pushGeoXform(bTruss, pwDesk, M);
     for (let p = -18; p <= 18; p += 6) {
-      const post = new THREE.CylinderGeometry(0.075, 0.085, 2.65, 8);
+      const post = new THREE.CylinderGeometry(0.075, 0.085, 2.65, 6);
       post.translate(p, 1.32, 9.85);
-      pwParts.push(normTrackGeo(post));
+      pushGeoXform(bTruss, post, M);
     }
-    // Roof GPS/Telemetry Antenna Array
-    for (let a = -12; a <= 12; a += 8) {
-      const mast = new THREE.CylinderGeometry(0.02, 0.03, 1.25, 6);
-      mast.translate(a, 3.35, 9.2);
-      pwParts.push(normTrackGeo(mast));
-    }
-    pitGroup.add(new THREE.Mesh(mergeGeometries(pwParts, false)!, trussMat));
-    pwParts.forEach((g) => g.dispose());
 
-    const pitMonitors = new THREE.Mesh(
-      new THREE.BoxGeometry(37.5, 0.56, 0.12),
-      new THREE.MeshStandardMaterial({
-        color: '#081824',
-        emissive: '#1e587c',
-        emissiveIntensity: 0.65,
-        roughness: 0.22
-      })
-    );
-    pitMonitors.position.set(0, 1.48, 8.75);
-    pitGroup.add(pitMonitors);
-
-    group.add(pitGroup);
+    const pitMonGeo = new THREE.BoxGeometry(37.5, 0.56, 0.12);
+    pitMonGeo.translate(0, 1.48, 8.75);
+    pitMonGeo.applyMatrix4(M);
+    group.add(new THREE.Mesh(
+      pitMonGeo,
+      new THREE.MeshStandardMaterial({ color: '#081824', emissive: '#1e587c', emissiveIntensity: 0.65, roughness: 0.22 })
+    ));
   }
 
-  // 3. 4 Overhead F1 Championship Sponsor & Timing Truss Gantry Bridges across the circuit
+  // 3. 4 Overhead F1 Championship Sponsor & Timing Truss Gantry Bridges (batched into 2 draw calls!)
   const bridgeFracs = [0.11, 0.31, 0.62, 0.83];
   const bannerMat = new THREE.MeshStandardMaterial({
     color: trackCfg.theme === 'monza' ? '#c81018' : '#0d1522',
@@ -2576,66 +2501,75 @@ function addGrandstandsAndPitBuilding(
     roughness: 0.32,
     metalness: 0.25
   });
+  const accentStripeMat = new THREE.MeshStandardMaterial({
+    color: trackCfg.theme === 'monza' ? '#189e48' : '#00e5ff',
+    emissive: trackCfg.theme === 'monza' ? '#0a451e' : '#0088aa',
+    emissiveIntensity: 0.6
+  });
+  const bBanner: THREE.BufferGeometry[] = [];
+  const bAccent: THREE.BufferGeometry[] = [];
   const spanW = wallOff * 2 + 2.5;
   for (const frac of bridgeFracs) {
     const bs = samples[Math.floor(N * frac) % N];
     if (bs.isTunnel) continue;
-    const bg = new THREE.Group();
-    bg.position.set(bs.pos.x, bs.asphaltY, bs.pos.z);
-    const yaw = Math.atan2(bs.tangent.x, bs.tangent.z);
-    bg.rotation.y = yaw;
+    xObj.position.set(bs.pos.x, bs.asphaltY, bs.pos.z);
+    xObj.rotation.set(0, Math.atan2(bs.tangent.x, bs.tangent.z), 0);
+    xObj.updateMatrix();
+    const M = xObj.matrix;
 
     for (const side of [-1, 1]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.95, 7.6, 1.4), trussMat);
-      leg.position.set(side * (wallOff + 0.8), 3.8, 0);
-      leg.castShadow = true;
-      bg.add(leg);
+      const leg = new THREE.BoxGeometry(0.95, 7.6, 1.4);
+      leg.translate(side * (wallOff + 0.8), 3.8, 0);
+      pushGeoXform(bTruss, leg, M);
     }
-    const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(spanW, 1.45, 1.35), bannerMat);
-    crossBeam.position.set(0, 7.1, 0);
-    crossBeam.castShadow = true;
-    bg.add(crossBeam);
+    const crossBeam = new THREE.BoxGeometry(spanW, 1.45, 1.35);
+    crossBeam.translate(0, 7.1, 0);
+    pushGeoXform(bBanner, crossBeam, M);
 
-    const accentStripe = new THREE.Mesh(
-      new THREE.BoxGeometry(spanW + 0.1, 0.22, 1.42),
-      new THREE.MeshStandardMaterial({
-        color: trackCfg.theme === 'monza' ? '#189e48' : '#00e5ff',
-        emissive: trackCfg.theme === 'monza' ? '#0a451e' : '#0088aa',
-        emissiveIntensity: 0.6
-      })
-    );
-    accentStripe.position.set(0, 6.45, 0);
-    bg.add(accentStripe);
-    group.add(bg);
+    const accentStripe = new THREE.BoxGeometry(spanW + 0.1, 0.22, 1.42);
+    accentStripe.translate(0, 6.45, 0);
+    pushGeoXform(bAccent, accentStripe, M);
   }
+  flushBucket(bBanner, bannerMat);
+  flushBucket(bAccent, accentStripeMat);
 
-  // 4. Giant Trackside LED Broadcast Jumbotron Towers opposite the main spectator zones
+  // 4. Giant Trackside LED Broadcast Jumbotron Towers (batched into existing buckets + 1 screen mesh!)
   const jumboMat = new THREE.MeshStandardMaterial({
     color: '#0c1c2c',
     emissive: '#144266',
     emissiveIntensity: 0.85,
     roughness: 0.18
   });
+  const bJumbo: THREE.BufferGeometry[] = [];
   for (const jFrac of [0.04, 0.17, 0.65, 0.91]) {
     const js = samples[Math.floor(N * jFrac) % N];
     if (js.isTunnel) continue;
-    const jg = new THREE.Group();
     const jDist = wallOff + 7.5;
-    jg.position.set(js.pos.x + js.right.x * jDist, js.asphaltY, js.pos.z + js.right.z * jDist);
-    jg.lookAt(js.pos.x, js.asphaltY + 2.5, js.pos.z);
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 7.5, 10), trussMat);
-    mast.position.set(0, 3.75, 0);
-    jg.add(mast);
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(8.6, 4.8, 0.55), darkCladdingMat);
-    frame.position.set(0, 7.6, 0);
-    jg.add(frame);
-    const screen = new THREE.Mesh(new THREE.BoxGeometry(8.0, 4.3, 0.62), jumboMat);
-    screen.position.set(0, 7.6, 0.04);
-    jg.add(screen);
-    group.add(jg);
-  }
+    xObj.position.set(js.pos.x + js.right.x * jDist, js.asphaltY, js.pos.z + js.right.z * jDist);
+    xObj.lookAt(js.pos.x, js.asphaltY + 2.5, js.pos.z);
+    xObj.updateMatrix();
+    const M = xObj.matrix;
 
-  // 5. FULL REAL-LIFE AUTODROMO NAZIONALE MONZA REPLICA (Based on SkySat, Google Earth 3D & Trackside Photos!)
+    const mast = new THREE.CylinderGeometry(0.32, 0.42, 7.5, 8);
+    mast.translate(0, 3.75, 0);
+    pushGeoXform(bTruss, mast, M);
+    const frame = new THREE.BoxGeometry(8.6, 4.8, 0.55);
+    frame.translate(0, 7.6, 0);
+    pushGeoXform(bDark, frame, M);
+    const screen = new THREE.BoxGeometry(8.0, 4.3, 0.62);
+    screen.translate(0, 7.6, 0.04);
+    pushGeoXform(bJumbo, screen, M);
+  }
+  flushBucket(bJumbo, jumboMat);
+
+  flushBucket(bStruct, structMat);
+  flushBucket(bDark, darkCladdingMat);
+  flushBucket(bTrim, roofTrimMat);
+  flushBucket(bCrowd, crowdMat, true);
+  flushBucket(bTruss, trussMat);
+  flushBucket(bRoof, roofMat);
+
+  // 5. FULL REAL-LIFE AUTODROMO NAZIONALE MONZA REPLICA (Batched for minimal draw calls!)
   if (trackCfg.theme === 'monza') {
     addMonzaPhotorealisticWorld(group, samples, N, wallOff, trackCfg.trackWidth * 0.5);
   }
@@ -2701,41 +2635,50 @@ function addMonzaPhotorealisticWorld(
   wallOff: number,
   halfW: number
 ): void {
-  const weatheredConcreteMat = new THREE.MeshStandardMaterial({
-    color: '#767b82',
-    roughness: 0.88,
-    metalness: 0.08
+  const weatheredConcreteMat = new THREE.MeshLambertMaterial({
+    color: '#767b82'
   });
-  const emeraldRunoffMat = new THREE.MeshStandardMaterial({
+  const emeraldRunoffMat = new THREE.MeshLambertMaterial({
     color: '#14a668',
-    roughness: 0.65,
-    metalness: 0.05,
     polygonOffset: true,
     polygonOffsetFactor: -1
   });
-  const escapeAsphaltMat = new THREE.MeshStandardMaterial({
+  const escapeAsphaltMat = new THREE.MeshLambertMaterial({
     color: '#2a2e35',
-    roughness: 0.78,
-    metalness: 0.08,
     polygonOffset: true,
     polygonOffsetFactor: -1
   });
-  const lecaGravelMat = new THREE.MeshStandardMaterial({
+  const lecaGravelMat = new THREE.MeshLambertMaterial({
     color: '#cbb99a',
-    roughness: 0.95,
-    metalness: 0.02,
     polygonOffset: true,
     polygonOffsetFactor: -1
   });
-  const astroturfMat = new THREE.MeshStandardMaterial({
+  const astroturfMat = new THREE.MeshLambertMaterial({
     color: '#16883c',
-    roughness: 0.82,
-    metalness: 0.04,
     polygonOffset: true,
     polygonOffsetFactor: -2
   });
 
-  // 1. White & Yellow F1 Starting Grid Boxes + Pit-Exit White Line along Rettilineo Principale (Photo: Autodromo-Nazionale-Monza-800x500-1.jpg)
+  const pushX = (bucket: THREE.BufferGeometry[], g: THREE.BufferGeometry, mat4: THREE.Matrix4) => {
+    const ng = normTrackGeo(g);
+    ng.applyMatrix4(mat4);
+    bucket.push(ng);
+  };
+  const flushM = (bucket: THREE.BufferGeometry[], mat: THREE.Material, receiveShadow = false) => {
+    if (!bucket.length) return;
+    const merged = mergeGeometries(bucket, false);
+    bucket.forEach((g) => g.dispose());
+    if (merged) {
+      const m = new THREE.Mesh(merged, mat);
+      m.castShadow = false;
+      m.receiveShadow = receiveShadow;
+      group.add(m);
+    }
+  };
+  const mObj = new THREE.Object3D();
+  const concreteBucket: THREE.BufferGeometry[] = [];
+
+  // 1. White & Yellow F1 Starting Grid Boxes + Pit-Exit White Line along Rettilineo Principale
   const gridPartsWhite: THREE.BufferGeometry[] = [];
   const gridPartsYellow: THREE.BufferGeometry[] = [];
   const startIdx = samples[0] ? 52 : 0;
@@ -2746,7 +2689,6 @@ function addMonzaPhotorealisticWorld(
     const lat = side * (halfW * 0.42);
     const yaw = Math.atan2(s.tangent.x, s.tangent.z);
 
-    // White U-bracket lines
     const frontBar = new THREE.PlaneGeometry(2.3, 0.14);
     frontBar.rotateX(-Math.PI / 2);
     frontBar.rotateY(yaw);
@@ -2769,7 +2711,6 @@ function addMonzaPhotorealisticWorld(
       gridPartsWhite.push(normTrackGeo(leg));
     }
 
-    // Yellow nose alignment line extending across the grid box
     const yellowLine = new THREE.PlaneGeometry(2.8, 0.14);
     yellowLine.rotateX(-Math.PI / 2);
     yellowLine.rotateY(yaw);
@@ -2781,7 +2722,6 @@ function addMonzaPhotorealisticWorld(
     gridPartsYellow.push(normTrackGeo(yellowLine));
   }
 
-  // Long white Pit-Exit corridor line down the right side of the Main Straight
   for (let k = 0; k < 58; k++) {
     const s = samples[(startIdx - 18 + k + N) % N];
     const yaw = Math.atan2(s.tangent.x, s.tangent.z);
@@ -2796,108 +2736,89 @@ function addMonzaPhotorealisticWorld(
     gridPartsWhite.push(normTrackGeo(pitLine));
   }
 
-  if (gridPartsWhite.length) {
-    const mW = new THREE.Mesh(
-      mergeGeometries(gridPartsWhite, false)!,
-      new THREE.MeshBasicMaterial({ color: '#f2f5fa', polygonOffset: true, polygonOffsetFactor: -2 })
-    );
-    gridPartsWhite.forEach((g) => g.dispose());
-    group.add(mW);
-  }
-  if (gridPartsYellow.length) {
-    const mY = new THREE.Mesh(
-      mergeGeometries(gridPartsYellow, false)!,
-      new THREE.MeshBasicMaterial({ color: '#ffd000', polygonOffset: true, polygonOffsetFactor: -3 })
-    );
-    gridPartsYellow.forEach((g) => g.dispose());
-    group.add(mY);
-  }
+  flushM(gridPartsWhite, new THREE.MeshBasicMaterial({ color: '#f2f5fa', polygonOffset: true, polygonOffsetFactor: -2 }));
+  flushM(gridPartsYellow, new THREE.MeshBasicMaterial({ color: '#ffd000', polygonOffset: true, polygonOffsetFactor: -3 }));
 
-  // 2. Iconic Bright Yellow & Red PIRELLI Gantry Bridges before Turn 1 Rettifilo & on Back Straight (Photo: 1657349836.avif)
+  // 2. Iconic Bright Yellow & Red PIRELLI Gantry Bridges (batched into 2 draw calls!)
   const pirelliTex = createMonzaPirelliArchTexture();
-  const pirelliYellowMat = new THREE.MeshStandardMaterial({ color: '#ffd000', roughness: 0.35, metalness: 0.18 });
-  const pirelliBannerMat = new THREE.MeshStandardMaterial({ map: pirelliTex, roughness: 0.35, metalness: 0.1 });
+  const pirelliYellowMat = new THREE.MeshLambertMaterial({ color: '#ffd000' });
+  const pirelliBannerMat = new THREE.MeshLambertMaterial({ map: pirelliTex });
+  const pirelliYellowParts: THREE.BufferGeometry[] = [];
+  const pirelliBannerParts: THREE.BufferGeometry[] = [];
   const spanW = wallOff * 2 + 2.2;
 
   for (const pFrac of [0.105, 0.735]) {
     const ps = samples[Math.floor(N * pFrac) % N];
-    const pg = new THREE.Group();
-    pg.position.set(ps.pos.x, ps.asphaltY, ps.pos.z);
-    pg.rotation.y = Math.atan2(ps.tangent.x, ps.tangent.z);
-
+    mObj.position.set(ps.pos.x, ps.asphaltY, ps.pos.z);
+    mObj.rotation.set(0, Math.atan2(ps.tangent.x, ps.tangent.z), 0);
+    mObj.updateMatrix();
     for (const side of [-1, 1]) {
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(2.1, 8.2, 1.8), pirelliYellowMat);
-      pillar.position.set(side * (wallOff + 0.6), 4.1, 0);
-      pillar.castShadow = true;
-      pg.add(pillar);
+      const pillar = new THREE.BoxGeometry(2.1, 8.2, 1.8);
+      pillar.translate(side * (wallOff + 0.6), 4.1, 0);
+      pushX(pirelliYellowParts, pillar, mObj.matrix);
     }
-    const topArch = new THREE.Mesh(new THREE.BoxGeometry(spanW + 1.6, 2.3, 1.85), pirelliBannerMat);
-    topArch.position.set(0, 7.6, 0);
-    topArch.castShadow = true;
-    pg.add(topArch);
-    group.add(pg);
+    const topArch = new THREE.BoxGeometry(spanW + 1.6, 2.3, 1.85);
+    topArch.translate(0, 7.6, 0);
+    pushX(pirelliBannerParts, topArch, mObj.matrix);
   }
+  flushM(pirelliYellowParts, pirelliYellowMat);
+  flushM(pirelliBannerParts, pirelliBannerMat);
 
-  // Weathered concrete pedestrian overpass bridge across the Main Straight (Photo: image_6.png)
+  // Weathered concrete pedestrian overpass bridge (merged into concreteBucket!)
   const pedSample = samples[Math.floor(N * 0.068) % N];
-  const pedGroup = new THREE.Group();
-  pedGroup.position.set(pedSample.pos.x, pedSample.asphaltY, pedSample.pos.z);
-  pedGroup.rotation.y = Math.atan2(pedSample.tangent.x, pedSample.tangent.z);
+  mObj.position.set(pedSample.pos.x, pedSample.asphaltY, pedSample.pos.z);
+  mObj.rotation.set(0, Math.atan2(pedSample.tangent.x, pedSample.tangent.z), 0);
+  mObj.updateMatrix();
   for (const side of [-1, 1]) {
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(2.4, 6.8, 2.6), weatheredConcreteMat);
-    pier.position.set(side * (wallOff + 1.2), 3.4, 0);
-    pier.castShadow = true;
-    pedGroup.add(pier);
+    const pier = new THREE.BoxGeometry(2.4, 6.8, 2.6);
+    pier.translate(side * (wallOff + 1.2), 3.4, 0);
+    pushX(concreteBucket, pier, mObj.matrix);
   }
-  const pedDeck = new THREE.Mesh(new THREE.BoxGeometry(spanW + 3.0, 1.4, 2.4), weatheredConcreteMat);
-  pedDeck.position.set(0, 6.4, 0);
-  pedDeck.castShadow = true;
-  pedGroup.add(pedDeck);
-  group.add(pedGroup);
+  const pedDeck = new THREE.BoxGeometry(spanW + 3.0, 1.4, 2.4);
+  pedDeck.translate(0, 6.4, 0);
+  pushX(concreteBucket, pedDeck, mObj.matrix);
 
-  // 3. Cylindrical / Octagonal Blue-Glass Race Control Tower on the Main Straight (Photos: image_6.png & Autodromo-Nazionale-Monza-800x500-1.jpg)
+  // 3. Cylindrical Blue-Glass Race Control Tower on Main Straight
   const rcSample = samples[Math.floor(N * 0.078) % N];
-  const rcTower = new THREE.Group();
-  rcTower.position.set(
+  mObj.position.set(
     rcSample.pos.x - rcSample.right.x * (wallOff + 2.8),
     rcSample.asphaltY,
     rcSample.pos.z - rcSample.right.z * (wallOff + 2.8)
   );
-  const rcBase = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.6, 5.2, 8), weatheredConcreteMat);
-  rcBase.position.y = 2.6;
-  rcTower.add(rcBase);
-  const rcGlass = new THREE.Mesh(
-    new THREE.CylinderGeometry(3.4, 3.1, 7.6, 12),
-    new THREE.MeshPhysicalMaterial({ color: '#0c283d', metalness: 0.88, roughness: 0.12, clearcoat: 1.0 })
-  );
-  rcGlass.position.y = 8.8;
-  rcGlass.castShadow = true;
-  rcTower.add(rcGlass);
+  mObj.rotation.set(0, 0, 0);
+  mObj.updateMatrix();
+  const rcBase = new THREE.CylinderGeometry(2.2, 2.6, 5.2, 8);
+  rcBase.translate(0, 2.6, 0);
+  pushX(concreteBucket, rcBase, mObj.matrix);
   for (let fl = 0; fl < 4; fl++) {
-    const ring = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.5, 0.28, 12), weatheredConcreteMat);
-    ring.position.y = 5.4 + fl * 2.3;
-    rcTower.add(ring);
+    const ring = new THREE.CylinderGeometry(3.5, 3.5, 0.28, 10);
+    ring.translate(0, 5.4 + fl * 2.3, 0);
+    pushX(concreteBucket, ring, mObj.matrix);
   }
-  group.add(rcTower);
+  const rcGlassGeo = new THREE.CylinderGeometry(3.4, 3.1, 7.6, 12);
+  rcGlassGeo.translate(0, 8.8, 0);
+  rcGlassGeo.applyMatrix4(mObj.matrix);
+  group.add(new THREE.Mesh(
+    rcGlassGeo,
+    new THREE.MeshStandardMaterial({ color: '#0c283d', metalness: 0.88, roughness: 0.12, envMapIntensity: 1.5 })
+  ));
 
-  // 4. Emerald-Turquoise Green Chicane Runoff Aprons + Escape Roads + Yellow/Black Sausage Curbs (Photos: image_3.png, image_4.png, 1657349836.avif)
-  const sausageMat = new THREE.MeshStandardMaterial({ color: '#ff9900', roughness: 0.45, metalness: 0.1 });
+  // 4. Emerald-Turquoise Green Chicane Runoff Aprons + Escape Roads + Yellow/Black Sausage Curbs (merged into 3 draw calls total!)
+  const sausageMat = new THREE.MeshLambertMaterial({ color: '#ff9900' });
   const chicaneSpecs = [
-    { startFrac: 0.115, endFrac: 0.175, side: -1, width: 11.5 }, // Variante del Rettifilo (Turn 1-2)
-    { startFrac: 0.305, endFrac: 0.365, side: 1, width: 10.5 },  // Variante della Roggia (Turn 4-5)
-    { startFrac: 0.610, endFrac: 0.685, side: -1, width: 13.5 }  // Variante Ascari triangular emerald apron!
+    { startFrac: 0.115, endFrac: 0.175, side: -1, width: 11.5 },
+    { startFrac: 0.305, endFrac: 0.365, side: 1, width: 10.5 },
+    { startFrac: 0.610, endFrac: 0.685, side: -1, width: 13.5 }
   ];
+  const emeraldParts: THREE.BufferGeometry[] = [];
+  const escapeParts: THREE.BufferGeometry[] = [];
+  const sausageParts: THREE.BufferGeometry[] = [];
   for (const ch of chicaneSpecs) {
     const i0 = Math.floor(N * ch.startFrac);
     const i1 = Math.floor(N * ch.endFrac);
-    const emeraldParts: THREE.BufferGeometry[] = [];
-    const escapeParts: THREE.BufferGeometry[] = [];
-    const sausageParts: THREE.BufferGeometry[] = [];
-
     for (let i = i0; i < i1; i++) {
       const s = samples[i % N];
       const yaw = Math.atan2(s.tangent.x, s.tangent.z);
-      // Bright emerald-green painted runoff triangle/strip
       const em = new THREE.PlaneGeometry(ch.width, 5.2);
       em.rotateX(-Math.PI / 2);
       em.rotateY(yaw);
@@ -2908,7 +2829,6 @@ function addMonzaPhotorealisticWorld(
       );
       emeraldParts.push(normTrackGeo(em));
 
-      // Dark asphalt escape road behind the emerald apron
       const esc = new THREE.PlaneGeometry(ch.width * 0.75, 5.2);
       esc.rotateX(-Math.PI / 2);
       esc.rotateY(yaw);
@@ -2919,9 +2839,8 @@ function addMonzaPhotorealisticWorld(
       );
       escapeParts.push(normTrackGeo(esc));
 
-      // 3D Raised Yellow/Orange Sausage Curbs (dissuasori) at the chicane apexes
       if (i % 3 === 0) {
-        const saus = new THREE.CylinderGeometry(0.18, 0.24, 2.8, 8);
+        const saus = new THREE.CylinderGeometry(0.18, 0.24, 2.8, 6);
         saus.rotateX(Math.PI / 2);
         saus.rotateY(yaw);
         saus.translate(
@@ -2932,28 +2851,18 @@ function addMonzaPhotorealisticWorld(
         sausageParts.push(normTrackGeo(saus));
       }
     }
-
-    if (emeraldParts.length) {
-      group.add(new THREE.Mesh(mergeGeometries(emeraldParts, false)!, emeraldRunoffMat));
-      emeraldParts.forEach((g) => g.dispose());
-    }
-    if (escapeParts.length) {
-      group.add(new THREE.Mesh(mergeGeometries(escapeParts, false)!, escapeAsphaltMat));
-      escapeParts.forEach((g) => g.dispose());
-    }
-    if (sausageParts.length) {
-      group.add(new THREE.Mesh(mergeGeometries(sausageParts, false)!, sausageMat));
-      sausageParts.forEach((g) => g.dispose());
-    }
   }
+  flushM(emeraldParts, emeraldRunoffMat);
+  flushM(escapeParts, escapeAsphaltMat);
+  flushM(sausageParts, sausageMat);
 
-  // 5. Crescent Beige Leca Gravel Traps + Green Astroturf Strips at Lesmo 1, Lesmo 2, Ascari & Parabolica (Photos: image_3.png, image_4.png, image_7.png, images.jpg)
+  // 5. Crescent Beige Leca Gravel Traps + Green Astroturf Strips
   const gravelZones = [
-    { startFrac: 0.125, endFrac: 0.165, side: -1, w: 8.5 }, // Turn 1 Rettifilo outer gravel
-    { startFrac: 0.395, endFrac: 0.445, side: -1, w: 9.5 }, // Lesmo 1 outer gravel trap
-    { startFrac: 0.465, endFrac: 0.515, side: -1, w: 9.5 }, // Lesmo 2 outer gravel trap
-    { startFrac: 0.615, endFrac: 0.675, side: 1, w: 10.5 }, // Variante Ascari outer gravel trap
-    { startFrac: 0.840, endFrac: 0.960, side: -1, w: 12.0 } // Curva Parabolica / Alboreto huge crescent gravel trap!
+    { startFrac: 0.125, endFrac: 0.165, side: -1, w: 8.5 },
+    { startFrac: 0.395, endFrac: 0.445, side: -1, w: 9.5 },
+    { startFrac: 0.465, endFrac: 0.515, side: -1, w: 9.5 },
+    { startFrac: 0.615, endFrac: 0.675, side: 1, w: 10.5 },
+    { startFrac: 0.840, endFrac: 0.960, side: -1, w: 12.0 }
   ];
   const gravelParts: THREE.BufferGeometry[] = [];
   const astroParts: THREE.BufferGeometry[] = [];
@@ -2963,7 +2872,6 @@ function addMonzaPhotorealisticWorld(
     for (let i = i0; i < i1; i++) {
       const s = samples[i % N];
       const yaw = Math.atan2(s.tangent.x, s.tangent.z);
-      // Green Astroturf strip hugging the outer curb
       const ast = new THREE.PlaneGeometry(1.45, 4.8);
       ast.rotateX(-Math.PI / 2);
       ast.rotateY(yaw);
@@ -2974,7 +2882,6 @@ function addMonzaPhotorealisticWorld(
       );
       astroParts.push(normTrackGeo(ast));
 
-      // Wide Beige Leca Gravel Trap outside the astroturf
       const grv = new THREE.PlaneGeometry(gz.w, 4.8);
       grv.rotateX(-Math.PI / 2);
       grv.rotateY(yaw);
@@ -2986,17 +2893,13 @@ function addMonzaPhotorealisticWorld(
       gravelParts.push(normTrackGeo(grv));
     }
   }
-  if (astroParts.length) {
-    group.add(new THREE.Mesh(mergeGeometries(astroParts, false)!, astroturfMat));
-    astroParts.forEach((g) => g.dispose());
-  }
-  if (gravelParts.length) {
-    group.add(new THREE.Mesh(mergeGeometries(gravelParts, false)!, lecaGravelMat));
-    gravelParts.forEach((g) => g.dispose());
-  }
+  flushM(astroParts, astroturfMat);
+  flushM(gravelParts, lecaGravelMat);
 
-  // 6. Black #ItalianGP & P ZERO Barrier Boards + Turn 1 Giant Black/Yellow P ZERO Ground Banner (Photo: 1657349836.avif)
-  const italianGpMat = new THREE.MeshStandardMaterial({ map: createItalianGPBarrierTexture(), roughness: 0.4 });
+  // 6. Black #ItalianGP & P ZERO Barrier Boards — MERGED into 1 single mesh (saves ~54 draw calls!)
+  const italianGpTex = createItalianGPBarrierTexture();
+  const italianGpMat = new THREE.MeshLambertMaterial({ map: italianGpTex });
+  const boardParts: THREE.BufferGeometry[] = [];
   for (const bZone of [
     { start: 0.11, end: 0.18, side: -1 },
     { start: 0.11, end: 0.17, side: 1 },
@@ -3007,22 +2910,23 @@ function addMonzaPhotorealisticWorld(
     const i1 = Math.floor(N * bZone.end);
     for (let i = i0; i < i1; i += 4) {
       const s = samples[i % N];
-      const board = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.15, 16.5), italianGpMat);
-      board.position.set(
+      const board = new THREE.BoxGeometry(0.18, 1.15, 16.5);
+      board.rotateY(Math.atan2(s.tangent.x, s.tangent.z));
+      board.translate(
         s.pos.x + s.right.x * (bZone.side * (wallOff - 0.3)),
         s.asphaltY + 0.65,
         s.pos.z + s.right.z * (bZone.side * (wallOff - 0.3))
       );
-      board.rotation.y = Math.atan2(s.tangent.x, s.tangent.z);
-      group.add(board);
+      boardParts.push(normTrackGeo(board));
     }
   }
+  flushM(boardParts, italianGpMat);
 
-  // Giant P ZERO Ground Banner on the inside grass of Turn 1 Rettifilo (Photo: 1657349836.avif)
+  // Giant P ZERO Ground Banner on the inside grass of Turn 1 Rettifilo
   const t1Sample = samples[Math.floor(N * 0.122) % N];
   const pZeroGround = new THREE.Mesh(
     new THREE.PlaneGeometry(7.5, 22.0),
-    new THREE.MeshStandardMaterial({ map: createItalianGPBarrierTexture(), roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -3 })
+    new THREE.MeshLambertMaterial({ map: italianGpTex, polygonOffset: true, polygonOffsetFactor: -3 })
   );
   pZeroGround.rotation.x = -Math.PI / 2;
   pZeroGround.rotation.z = -Math.atan2(t1Sample.tangent.x, t1Sample.tangent.z) + 0.35;
@@ -3033,64 +2937,59 @@ function addMonzaPhotorealisticWorld(
   );
   group.add(pZeroGround);
 
-  // 7. Row of 4 Uncovered Stepped Metal "Jochen Rindt" Grandstands along the Back Straight before Parabolica (Photo: image_7.png)
-  const openBleacherMat = new THREE.MeshStandardMaterial({ color: '#9aa3b0', roughness: 0.65, metalness: 0.35 });
-  const scaffoldMat = new THREE.MeshStandardMaterial({ color: '#242a34', roughness: 0.5, metalness: 0.7 });
+  // 7. Row of 4 Uncovered "Jochen Rindt" Grandstands — MERGED into 2 meshes!
+  const openBleacherMat = new THREE.MeshLambertMaterial({ color: '#9aa3b0' });
+  const scaffoldMat = new THREE.MeshLambertMaterial({ color: '#242a34' });
+  const bleacherBaseParts: THREE.BufferGeometry[] = [];
+  const bleacherTierParts: THREE.BufferGeometry[] = [];
   for (let b = 0; b < 4; b++) {
     const bFrac = 0.755 + b * 0.022;
     const bs = samples[Math.floor(N * bFrac) % N];
-    const bg = new THREE.Group();
     const bDist = wallOff + 10.5;
-    bg.position.set(bs.pos.x - bs.right.x * bDist, bs.asphaltY, bs.pos.z - bs.right.z * bDist);
-    bg.lookAt(bs.pos.x, bs.asphaltY, bs.pos.z);
-
-    const base = new THREE.Mesh(new THREE.BoxGeometry(28, 3.8, 8.5), scaffoldMat);
-    base.position.set(0, 1.9, -1.0);
-    bg.add(base);
-    const tier = new THREE.Mesh(new THREE.BoxGeometry(27.6, 1.2, 9.2), openBleacherMat);
-    tier.position.set(0, 4.6, -1.0);
-    tier.rotation.x = 0.36;
-    tier.castShadow = true;
-    bg.add(tier);
-    group.add(bg);
+    mObj.position.set(bs.pos.x - bs.right.x * bDist, bs.asphaltY, bs.pos.z - bs.right.z * bDist);
+    mObj.lookAt(bs.pos.x, bs.asphaltY, bs.pos.z);
+    mObj.updateMatrix();
+    const base = new THREE.BoxGeometry(28, 3.8, 8.5);
+    base.translate(0, 1.9, -1.0);
+    pushX(bleacherBaseParts, base, mObj.matrix);
+    const tier = new THREE.BoxGeometry(27.6, 1.2, 9.2);
+    tier.rotateX(0.36);
+    tier.translate(0, 4.6, -1.0);
+    pushX(bleacherTierParts, tier, mObj.matrix);
   }
+  flushM(bleacherBaseParts, scaffoldMat);
+  flushM(bleacherTierParts, openBleacherMat);
 
-  // 8. FULL 1955 HISTORIC BANKED CONCRETE OVAL ("ANELLO ALTA VELOCITÀ / SOPRAELEVATA") (Photos: image_5.png, images_2.jpg, image_7.png)
-  // Part A: North Banked Curve Viaduct crossing right OVER the Serraglio straight before Ascari (Photo: image_5.png)
+  // 8. FULL 1955 HISTORIC BANKED CONCRETE OVAL ("SOPRAELEVATA") — merged into concreteBucket + 1 rail mesh!
   const serraglioSample = samples[Math.floor(N * 0.565) % N];
-  const sopGroup = new THREE.Group();
-  sopGroup.position.set(serraglioSample.pos.x, serraglioSample.asphaltY, serraglioSample.pos.z);
-  sopGroup.rotation.y = Math.atan2(serraglioSample.tangent.x, serraglioSample.tangent.z) + 0.38;
+  mObj.position.set(serraglioSample.pos.x, serraglioSample.asphaltY, serraglioSample.pos.z);
+  mObj.rotation.set(0, Math.atan2(serraglioSample.tangent.x, serraglioSample.tangent.z) + 0.38, 0);
+  mObj.updateMatrix();
 
-  const bankedDeck = new THREE.Mesh(new THREE.BoxGeometry(210, 1.35, 14.8), weatheredConcreteMat);
-  bankedDeck.position.set(0, 8.6, 0);
-  bankedDeck.rotation.z = 0.32;
-  bankedDeck.castShadow = true;
-  bankedDeck.receiveShadow = true;
-  sopGroup.add(bankedDeck);
+  const bankedDeck = new THREE.BoxGeometry(210, 1.35, 14.8);
+  bankedDeck.rotateZ(0.32);
+  bankedDeck.translate(0, 8.6, 0);
+  pushX(concreteBucket, bankedDeck, mObj.matrix);
 
-  // Rusty vintage steel guardrails along top and bottom of the 1955 Sopraelevata deck
-  const railMat = new THREE.MeshStandardMaterial({ color: '#4d433e', roughness: 0.78, metalness: 0.45 });
+  const railMat = new THREE.MeshLambertMaterial({ color: '#4d433e' });
+  const railParts: THREE.BufferGeometry[] = [];
   for (const rz of [-7.1, 7.1]) {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(210, 0.85, 0.25), railMat);
-    rail.position.set(0, 9.4, rz);
-    rail.rotation.z = 0.32;
-    sopGroup.add(rail);
+    const rail = new THREE.BoxGeometry(210, 0.85, 0.25);
+    rail.rotateZ(0.32);
+    rail.translate(0, 9.4, rz);
+    pushX(railParts, rail, mObj.matrix);
   }
+  flushM(railParts, railMat);
 
   for (const px of [-88, -70, -52, -35, -21, 21, 35, 52, 70, 88]) {
     const pierH = 8.4 + Math.sin(0.32) * px * 0.45;
     if (pierH > 2.2) {
-      const pier = new THREE.Mesh(new THREE.BoxGeometry(1.45, pierH, 11.4), weatheredConcreteMat);
-      pier.position.set(px, pierH * 0.5, 0);
-      pier.castShadow = true;
-      sopGroup.add(pier);
+      const pier = new THREE.BoxGeometry(1.45, pierH, 11.4);
+      pier.translate(px, pierH * 0.5, 0);
+      pushX(concreteBucket, pier, mObj.matrix);
     }
   }
-  group.add(sopGroup);
 
-  // Part B: South Banked Curve of the 1955 Sopraelevata running inside/parallel to Curva Parabolica & Back Straight (Photos: image_7.png, images_2.jpg, images_3.jpg)
-  const southOvalParts: THREE.BufferGeometry[] = [];
   for (let i = Math.floor(N * 0.72); i < Math.floor(N * 0.98); i += 2) {
     const s = samples[i % N];
     const yaw = Math.atan2(s.tangent.x, s.tangent.z);
@@ -3105,62 +3004,52 @@ function addMonzaPhotorealisticWorld(
       s.asphaltY + (isCurve ? 2.6 : 0.6),
       s.pos.z + s.right.z * innerDist
     );
-    southOvalParts.push(normTrackGeo(slab));
+    concreteBucket.push(normTrackGeo(slab));
   }
-  if (southOvalParts.length) {
-    const southOvalMesh = new THREE.Mesh(mergeGeometries(southOvalParts, false)!, weatheredConcreteMat);
-    southOvalParts.forEach((g) => g.dispose());
-    southOvalMesh.castShadow = true;
-    southOvalMesh.receiveShadow = true;
-    group.add(southOvalMesh);
-  }
+  flushM(concreteBucket, weatheredConcreteMat, true);
 
-  // 9. Yellow Manitou Telehandler Cranes, White/Red FIA Medical Ambulances & Paddock Motorhome Trucks (Photos: 1657349836.avif, image_7.png, images_3.jpg)
-  const craneYellowMat = new THREE.MeshStandardMaterial({ color: '#f59c00', roughness: 0.38, metalness: 0.25 });
-  const darkMetalMat = new THREE.MeshStandardMaterial({ color: '#1b1f26', roughness: 0.5, metalness: 0.6 });
-  const ambulanceWhiteMat = new THREE.MeshStandardMaterial({ color: '#f4f7fb', roughness: 0.3, metalness: 0.1 });
-  const ambulanceRedMat = new THREE.MeshStandardMaterial({ color: '#e1121a', roughness: 0.35, metalness: 0.1 });
+  // 9. Yellow Manitou Cranes, FIA Medical Ambulances & Paddock Trucks — MERGED into 4 meshes (saves ~22 draw calls!)
+  const craneYellowMat = new THREE.MeshLambertMaterial({ color: '#f59c00' });
+  const darkMetalMat = new THREE.MeshLambertMaterial({ color: '#1b1f26' });
+  const ambulanceWhiteMat = new THREE.MeshLambertMaterial({ color: '#f4f7fb' });
+  const ambulanceRedMat = new THREE.MeshLambertMaterial({ color: '#e1121a' });
 
-  // Place Manitou Telehandler Recovery Cranes & Ambulances behind Turn 1 Rettifilo, Roggia & Ascari barriers!
+  const yellowCraneParts: THREE.BufferGeometry[] = [];
+  const darkCabParts: THREE.BufferGeometry[] = [];
+  const whiteVehParts: THREE.BufferGeometry[] = [];
+  const redStripeParts: THREE.BufferGeometry[] = [];
+
   for (const cFrac of [0.132, 0.152, 0.335, 0.642, 0.885]) {
     const cs = samples[Math.floor(N * cFrac) % N];
-    const cg = new THREE.Group();
     const side = cFrac < 0.2 ? -1 : 1;
-    cg.position.set(
+    mObj.position.set(
       cs.pos.x + cs.right.x * (side * (wallOff + 4.5)),
       cs.asphaltY,
       cs.pos.z + cs.right.z * (side * (wallOff + 4.5))
     );
-    cg.rotation.y = Math.atan2(cs.tangent.x, cs.tangent.z) + 0.4;
+    mObj.rotation.set(0, Math.atan2(cs.tangent.x, cs.tangent.z) + 0.4, 0);
+    mObj.updateMatrix();
 
-    // Telehandler Tractor Chassis + Raised Telescopic Boom Arm
-    const tractorBody = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.65, 4.4), craneYellowMat);
-    tractorBody.position.set(0, 1.1, 0);
-    tractorBody.castShadow = true;
-    cg.add(tractorBody);
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.35, 1.8), darkMetalMat);
-    cab.position.set(-0.45, 2.1, 0.2);
-    cg.add(cab);
-    const boom = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.42, 7.2), craneYellowMat);
-    boom.position.set(0.35, 3.2, 1.6);
-    boom.rotation.x = 0.48;
-    boom.castShadow = true;
-    cg.add(boom);
+    const tractorBody = new THREE.BoxGeometry(2.3, 1.65, 4.4);
+    tractorBody.translate(0, 1.1, 0);
+    pushX(yellowCraneParts, tractorBody, mObj.matrix);
+    const boom = new THREE.BoxGeometry(0.38, 0.42, 7.2);
+    boom.rotateX(0.48);
+    boom.translate(0.35, 3.2, 1.6);
+    pushX(yellowCraneParts, boom, mObj.matrix);
 
-    // FIA White/Red Medical Ambulance Van parked alongside the crane (Photo: 1657349836.avif)
-    const amb = new THREE.Mesh(new THREE.BoxGeometry(2.25, 2.55, 5.6), ambulanceWhiteMat);
-    amb.position.set(0, 1.35, -7.2);
-    amb.castShadow = true;
-    cg.add(amb);
-    const ambStripe = new THREE.Mesh(new THREE.BoxGeometry(2.30, 0.45, 5.64), ambulanceRedMat);
-    ambStripe.position.set(0, 1.35, -7.2);
-    cg.add(ambStripe);
+    const cab = new THREE.BoxGeometry(1.1, 1.35, 1.8);
+    cab.translate(-0.45, 2.1, 0.2);
+    pushX(darkCabParts, cab, mObj.matrix);
 
-    group.add(cg);
+    const amb = new THREE.BoxGeometry(2.25, 2.55, 5.6);
+    amb.translate(0, 1.35, -7.2);
+    pushX(whiteVehParts, amb, mObj.matrix);
+    const ambStripe = new THREE.BoxGeometry(2.30, 0.45, 5.64);
+    ambStripe.translate(0, 1.35, -7.2);
+    pushX(redStripeParts, ambStripe, mObj.matrix);
   }
 
-  // White Team Hospitality Trucks & Motorhomes in the Main Paddock & Parabolica Inner Karting Lot (Photos: image_7.png, images_3.jpg)
-  const truckParts: THREE.BufferGeometry[] = [];
   const mainPaddockS = samples[Math.floor(N * 0.04) % N];
   const padYaw = Math.atan2(mainPaddockS.tangent.x, mainPaddockS.tangent.z);
   for (let row = 0; row < 2; row++) {
@@ -3174,15 +3063,13 @@ function addMonzaPhotorealisticWorld(
         mainPaddockS.asphaltY + 1.95,
         mainPaddockS.pos.z + mainPaddockS.right.z * latOff + mainPaddockS.tangent.z * alongOff
       );
-      truckParts.push(normTrackGeo(tr));
+      whiteVehParts.push(normTrackGeo(tr));
     }
   }
-  if (truckParts.length) {
-    const trucksMesh = new THREE.Mesh(mergeGeometries(truckParts, false)!, ambulanceWhiteMat);
-    truckParts.forEach((g) => g.dispose());
-    trucksMesh.castShadow = true;
-    group.add(trucksMesh);
-  }
+  flushM(yellowCraneParts, craneYellowMat);
+  flushM(darkCabParts, darkMetalMat);
+  flushM(whiteVehParts, ambulanceWhiteMat);
+  flushM(redStripeParts, ambulanceRedMat);
 }
 
 /**
@@ -3193,18 +3080,17 @@ function addMonzaPhotorealisticWorld(
 function buildPineFrondCanopyGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
 
-  const nBoughs = 28;
+  const nBoughs = 18;
   for (let b = 0; b < nBoughs; b++) {
-    const hFrac = b / (nBoughs - 1); // 0 at lower skirt (3.0m) -> 1 at upper spire (16.4m)
+    const hFrac = b / (nBoughs - 1);
     const yAttach = 3.0 + hFrac * 13.4;
 
-    // Conical Scots Pine / Douglas Fir profile: lush wide lower/mid boughs tapering cleanly to spire
     const profileWidth = Math.sin(Math.min(1, hFrac * 0.92 + 0.16) * Math.PI * 0.88);
-    const boughLen = 1.45 + (1.0 - Math.pow(hFrac, 1.15)) * 3.55;
-    const boughWidth = boughLen * (0.98 + profileWidth * 0.30);
+    const boughLen = 1.65 + (1.0 - Math.pow(hFrac, 1.15)) * 3.75;
+    const boughWidth = boughLen * (1.08 + profileWidth * 0.34);
 
-    // Subdivided 3x3 bough mesh with local origin (0,0,0) at trunk attachment (u=0.5, v=0)
-    const bough = new THREE.PlaneGeometry(boughWidth, boughLen, 3, 3);
+    // Lightweight 2x1 arched bough (4 tris instead of 18 = 4.5x fewer tris per bough!)
+    const bough = new THREE.PlaneGeometry(boughWidth, boughLen, 2, 1);
     bough.translate(0, boughLen * 0.5, 0);
 
     const pos = bough.attributes.position;
@@ -3213,7 +3099,7 @@ function buildPineFrondCanopyGeo(): THREE.BufferGeometry {
       const ly = pos.getY(i);
       const t = ly / boughLen;
       const uSym = lx / (boughWidth * 0.5);
-      const archZ = Math.sin(t * Math.PI) * 0.26 - t * t * (0.56 * (1.0 - hFrac * 0.55)) - uSym * uSym * 0.16;
+      const archZ = Math.sin(t * Math.PI) * 0.22 - t * t * (0.50 * (1.0 - hFrac * 0.55)) - uSym * uSym * 0.14;
       pos.setZ(i, archZ);
     }
 
@@ -3231,11 +3117,11 @@ function buildPineFrondCanopyGeo(): THREE.BufferGeometry {
     bough.dispose();
   }
 
-  for (let top = 0; top < 4; top++) {
-    const crownShoot = new THREE.PlaneGeometry(1.55, 1.95, 2, 2);
+  for (let top = 0; top < 2; top++) {
+    const crownShoot = new THREE.PlaneGeometry(1.75, 2.05, 1, 1);
     crownShoot.translate(0, 0.95, 0);
-    crownShoot.rotateX(0.22);
-    crownShoot.rotateY((top / 4) * Math.PI * 2 + 0.4);
+    crownShoot.rotateX(0.18);
+    crownShoot.rotateY((top / 2) * Math.PI + 0.4);
     crownShoot.translate(0, 15.65, 0);
     crownShoot.computeVertexNormals();
     parts.push(crownShoot.toNonIndexed());
@@ -3281,35 +3167,28 @@ function buildPineFrondCanopyGeo(): THREE.BufferGeometry {
 function buildDeciduousCardCanopyGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const centers = [
-    { x: 0.0,  y: 6.3, z: 0.0,  s: 4.5 },
-    { x: 2.05, y: 5.9, z: 1.05, s: 4.1 },
-    { x: -1.95, y: 6.0, z: 1.15, s: 4.1 },
-    { x: 0.45, y: 5.8, z: -2.05, s: 4.1 },
-    { x: -0.95, y: 6.6, z: -1.55, s: 3.9 },
-    { x: 1.55, y: 8.1, z: -0.75, s: 3.9 },
-    { x: -1.45, y: 8.2, z: 0.45, s: 3.8 },
-    { x: 0.05, y: 9.5, z: 0.15, s: 3.7 }
+    { x: 0.0,  y: 6.3, z: 0.0,  s: 5.0 },
+    { x: 2.05, y: 5.9, z: 1.05, s: 4.5 },
+    { x: -1.95, y: 6.0, z: 1.15, s: 4.5 },
+    { x: 0.45, y: 5.8, z: -2.05, s: 4.5 },
+    { x: 1.55, y: 8.1, z: -0.75, s: 4.3 },
+    { x: -1.45, y: 8.2, z: 0.45, s: 4.3 },
+    { x: 0.05, y: 9.5, z: 0.15, s: 4.1 }
   ];
 
   let idx = 0;
   for (const c of centers) {
-    for (let k = 0; k < 5; k++) {
+    // 2 crossed full-volume leaf sprays per lobe (28 tris/tree instead of 320 = 11.4x fewer tris!)
+    for (let k = 0; k < 2; k++) {
       idx++;
-      const card = new THREE.PlaneGeometry(c.s, c.s, 2, 2);
-      const pos = card.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        const vx = pos.getX(i);
-        const vy = pos.getY(i);
-        // 3D hemispherical dome cupping so every leaf spray wraps volumetrically around the crown
-        pos.setZ(i, -(vx * vx + vy * vy) * 0.105);
-      }
-      card.rotateX((k * 0.58) - 0.92 + Math.sin(idx * 1.7) * 0.24);
-      card.rotateY(idx * 2.3999632);
-      card.rotateZ(Math.cos(idx * 1.3) * 0.32);
+      const card = new THREE.PlaneGeometry(c.s, c.s, 1, 1);
+      card.rotateX((k * 0.65) - 0.45 + Math.sin(idx * 1.7) * 0.20);
+      card.rotateY(idx * 2.3999632 + k * Math.PI * 0.5);
+      card.rotateZ(Math.cos(idx * 1.3) * 0.28);
       card.translate(
-        c.x + Math.sin(idx * 3.1) * 0.45,
-        c.y + Math.cos(idx * 2.3) * 0.40,
-        c.z + Math.sin(idx * 1.9) * 0.45
+        c.x + Math.sin(idx * 3.1) * 0.35,
+        c.y + Math.cos(idx * 2.3) * 0.30,
+        c.z + Math.sin(idx * 1.9) * 0.35
       );
       card.computeVertexNormals();
       parts.push(card.toNonIndexed());
@@ -3351,21 +3230,15 @@ function buildDeciduousCardCanopyGeo(): THREE.BufferGeometry {
 }
 
 /**
- * 3D Volumetric Roadside Fern / Bracken / Heather Rosette Shrub with Bent Hemispherical Normals
+ * Lightweight 8-tri 3D Roadside Fern / Bracken Shrub with Bent Hemispherical Normals (15x fewer tris!)
  */
 function buildFernBushGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const nShells = 7;
+  const nShells = 4;
   for (let k = 0; k < nShells; k++) {
-    const card = new THREE.PlaneGeometry(2.5, 1.95, 3, 3);
-    const pos = card.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const vx = pos.getX(i);
-      const vy = pos.getY(i);
-      pos.setZ(i, -(vx * vx + vy * vy) * 0.14);
-    }
-    card.rotateX(0.42 + (k % 3) * 0.26);
-    card.rotateY((k / nShells) * Math.PI * 2);
+    const card = new THREE.PlaneGeometry(2.6, 2.0, 1, 1);
+    card.rotateX(0.35 + (k % 2) * 0.25);
+    card.rotateY((k / nShells) * Math.PI);
     card.translate(0, 0.84, 0);
     card.computeVertexNormals();
     parts.push(card.toNonIndexed());
@@ -3400,82 +3273,108 @@ function buildFernBushGeo(): THREE.BufferGeometry {
 }
 
 /**
- * Builds an Organic Curved 3D Tree Trunk with Flared Root Buttresses & Real 3D Woody Branches
+ * Lightweight 12-tri 3D Roadside Grass Tuft (17x fewer tris than 208-tri Blender clump -> saves 850,000 tris!)
+ */
+function buildFastGrassTuftGeo(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let b = 0; b < 3; b++) {
+    const ang = (b / 3) * Math.PI;
+    const card = new THREE.PlaneGeometry(0.68, 0.44, 1, 2);
+    card.translate(0, 0.22, 0);
+    const pos = card.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const t = y / 0.44;
+      pos.setX(i, pos.getX(i) * (1.0 - t * 0.42));
+      pos.setZ(i, t * t * 0.14);
+    }
+    card.rotateY(ang);
+    card.computeVertexNormals();
+    parts.push(card.toNonIndexed());
+    card.dispose();
+  }
+  const merged = mergeGeometries(parts, false)!;
+  parts.forEach((p) => p.dispose());
+  const pos = merged.attributes.position;
+  const cols = new Float32Array(pos.count * 3);
+  const cRoot = new THREE.Color('#13240c');
+  const cTip = new THREE.Color('#6a9638');
+  const tmp = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const t = THREE.MathUtils.clamp(pos.getY(i) / 0.44, 0, 1);
+    tmp.copy(cRoot).lerp(cTip, Math.pow(t, 0.72));
+    cols[i * 3] = tmp.r;
+    cols[i * 3 + 1] = tmp.g;
+    cols[i * 3 + 2] = tmp.b;
+  }
+  merged.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  return merged;
+}
+
+/**
+ * Builds an Organic Curved 3D Tree Trunk with Flared Roots & Primary Limbs (~170 tris instead of 1,388 = 8x lighter!)
  */
 function buildBranchedTrunkGeo(isTallPine = false): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
 
   if (isTallPine) {
-    // Organic gently wind-curved Scots Pine trunk from root flare (-0.2m) to upper spire (15.8m)
     const trunkPts = [
       new THREE.Vector3(0.0, -0.2, 0.0),
-      new THREE.Vector3(0.08, 3.8, -0.05),
-      new THREE.Vector3(-0.06, 8.2, 0.09),
-      new THREE.Vector3(0.04, 12.4, -0.04),
+      new THREE.Vector3(0.08, 4.2, -0.05),
+      new THREE.Vector3(-0.06, 9.6, 0.08),
       new THREE.Vector3(0.0, 15.8, 0.0)
     ];
-    parts.push(normTrackGeo(buildTaperedTubeGeo(trunkPts, 0.44, 0.055, 16, 9)));
+    parts.push(normTrackGeo(buildTaperedTubeGeo(trunkPts, 0.44, 0.055, 6, 6)));
 
-    // 5 Flared 3D Root Buttresses anchoring trunk into forest soil
-    for (let r = 0; r < 5; r++) {
-      const ang = (r / 5) * Math.PI * 2 + 0.3;
+    for (let r = 0; r < 3; r++) {
+      const ang = (r / 3) * Math.PI * 2 + 0.3;
       const rootPts = [
-        new THREE.Vector3(Math.sin(ang) * 0.72, -0.18, Math.cos(ang) * 0.72),
-        new THREE.Vector3(Math.sin(ang) * 0.36, 0.35, Math.cos(ang) * 0.36),
-        new THREE.Vector3(Math.sin(ang) * 0.14, 1.15, Math.cos(ang) * 0.14)
+        new THREE.Vector3(Math.sin(ang) * 0.70, -0.18, Math.cos(ang) * 0.70),
+        new THREE.Vector3(Math.sin(ang) * 0.16, 1.10, Math.cos(ang) * 0.16)
       ];
-      parts.push(normTrackGeo(buildTaperedTubeGeo(rootPts, 0.13, 0.05, 5, 6)));
+      parts.push(normTrackGeo(buildTaperedTubeGeo(rootPts, 0.13, 0.05, 2, 4)));
     }
 
-    // 16 Real 3D Gnarled Pine Branches radiating into the bough whorls!
-    for (let b = 0; b < 16; b++) {
-      const frac = b / 15;
-      const yB = 3.2 + frac * 11.2;
+    for (let b = 0; b < 5; b++) {
+      const frac = b / 4;
+      const yB = 3.5 + frac * 10.2;
       const ang = b * 2.3999632;
-      const bLen = THREE.MathUtils.lerp(2.45, 0.85, frac);
-      const droop = THREE.MathUtils.lerp(-0.38, 0.25, frac);
+      const bLen = THREE.MathUtils.lerp(2.3, 0.9, frac);
       const brPts = [
         new THREE.Vector3(0, yB, 0),
-        new THREE.Vector3(Math.sin(ang) * bLen * 0.55, yB + 0.18, Math.cos(ang) * bLen * 0.55),
-        new THREE.Vector3(Math.sin(ang) * bLen, yB + droop, Math.cos(ang) * bLen)
+        new THREE.Vector3(Math.sin(ang) * bLen, yB - 0.12, Math.cos(ang) * bLen)
       ];
-      parts.push(normTrackGeo(buildTaperedTubeGeo(brPts, THREE.MathUtils.lerp(0.11, 0.045, frac), 0.018, 5, 5)));
+      parts.push(normTrackGeo(buildTaperedTubeGeo(brPts, THREE.MathUtils.lerp(0.11, 0.045, frac), 0.02, 2, 4)));
     }
   } else {
-    // Organic curved Oak / Birch main trunk + 5 primary curved limbs + secondary forks
     const trunkPts = [
       new THREE.Vector3(0.0, -0.2, 0.0),
-      new THREE.Vector3(0.10, 1.8, 0.06),
-      new THREE.Vector3(-0.05, 3.8, -0.04),
+      new THREE.Vector3(0.10, 2.2, 0.06),
       new THREE.Vector3(0.02, 5.6, 0.02)
     ];
-    parts.push(normTrackGeo(buildTaperedTubeGeo(trunkPts, 0.48, 0.20, 10, 9)));
+    parts.push(normTrackGeo(buildTaperedTubeGeo(trunkPts, 0.48, 0.20, 5, 6)));
 
-    for (let r = 0; r < 5; r++) {
-      const ang = (r / 5) * Math.PI * 2;
+    for (let r = 0; r < 3; r++) {
+      const ang = (r / 3) * Math.PI * 2;
       const rootPts = [
-        new THREE.Vector3(Math.sin(ang) * 0.78, -0.18, Math.cos(ang) * 0.78),
-        new THREE.Vector3(Math.sin(ang) * 0.38, 0.42, Math.cos(ang) * 0.38),
-        new THREE.Vector3(Math.sin(ang) * 0.16, 1.25, Math.cos(ang) * 0.16)
+        new THREE.Vector3(Math.sin(ang) * 0.76, -0.18, Math.cos(ang) * 0.76),
+        new THREE.Vector3(Math.sin(ang) * 0.16, 1.20, Math.cos(ang) * 0.16)
       ];
-      parts.push(normTrackGeo(buildTaperedTubeGeo(rootPts, 0.15, 0.06, 5, 6)));
+      parts.push(normTrackGeo(buildTaperedTubeGeo(rootPts, 0.15, 0.06, 2, 4)));
     }
 
     const limbTargets = [
       { x: 2.05, y: 6.1, z: 1.05, sy: 3.9 },
       { x: -1.95, y: 6.2, z: 1.15, sy: 4.1 },
       { x: 0.45, y: 6.0, z: -2.05, sy: 3.8 },
-      { x: 1.45, y: 8.1, z: -0.75, sy: 4.6 },
-      { x: -1.35, y: 8.2, z: 0.45, sy: 4.8 },
-      { x: 0.05, y: 9.2, z: 0.15, sy: 5.2 }
+      { x: -0.95, y: 8.2, z: 0.45, sy: 4.8 }
     ];
     for (const lt of limbTargets) {
       const lPts = [
         new THREE.Vector3(0, lt.sy, 0),
-        new THREE.Vector3(lt.x * 0.55, (lt.sy + lt.y) * 0.5 + 0.28, lt.z * 0.55),
         new THREE.Vector3(lt.x, lt.y, lt.z)
       ];
-      parts.push(normTrackGeo(buildTaperedTubeGeo(lPts, 0.17, 0.045, 7, 6)));
+      parts.push(normTrackGeo(buildTaperedTubeGeo(lPts, 0.17, 0.05, 2, 4)));
     }
   }
 
@@ -3488,15 +3387,13 @@ function buildBranchedTrunkGeo(isTallPine = false): THREE.BufferGeometry {
  * Adds a Forza Horizon 4 Scenic Shimmering Lake in the Distant Left Valley Horizon
  */
 function addScenicHorizonLake(group: THREE.Group) {
-  const lakeGeo = new THREE.CircleGeometry(210, 48);
+  const lakeGeo = new THREE.CircleGeometry(210, 32);
   lakeGeo.rotateX(-Math.PI / 2);
-  const lakeMat = new THREE.MeshPhysicalMaterial({
+  const lakeMat = new THREE.MeshStandardMaterial({
     color: '#193247',
     metalness: 0.90,
     roughness: 0.10,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
-    envMapIntensity: 2.0
+    envMapIntensity: 1.8
   });
   const lake = new THREE.Mesh(lakeGeo, lakeMat);
   lake.position.set(610, -1.8, 320);
@@ -3510,14 +3407,15 @@ function addTreesInstancedAAA(
   wallOff: number,
   vergeInnerOff: number,
   type: 'deciduous' | 'pine',
-  count: number
+  count: number,
+  quality: QualityPreset = 'high'
 ) {
   addScenicHorizonLake(group);
 
   const pineRatio = type === 'pine' ? 0.80 : 0.62;
   const pineCount = Math.round(count * pineRatio);
-  const decidCount = Math.max(40, count - pineCount);
-  const bushCount = Math.round(count * 1.55);
+  const decidCount = Math.max(24, count - pineCount);
+  const bushCount = Math.round(count * 0.55);
 
   const pineTrunkGeo = buildBranchedTrunkGeo(true);
   const decidTrunkGeo = buildBranchedTrunkGeo(false);
@@ -3527,17 +3425,12 @@ function addTreesInstancedAAA(
     scanBark.normal.repeat.set(2, 12);
     scanBark.orm.repeat.set(2, 12);
   }
-  const trunkMat = new THREE.MeshStandardMaterial({
+  const trunkMat = new THREE.MeshLambertMaterial({
     map: scanBark ? scanBark.albedo : undefined,
-    normalMap: scanBark ? scanBark.normal : undefined,
-    normalScale: new THREE.Vector2(1.3, 1.3),
-    roughnessMap: scanBark ? scanBark.orm : undefined,
-    color: scanBark ? '#8c7662' : '#3b2c1e',
-    roughness: 0.94,
-    metalness: 0.02
+    color: scanBark ? '#8c7662' : '#3b2c1e'
   });
 
-  const aoGeo = new THREE.CircleGeometry(4.0, 12);
+  const aoGeo = new THREE.CircleGeometry(4.0, 10);
   aoGeo.rotateX(-Math.PI / 2);
   const aoMat = new THREE.MeshBasicMaterial({
     color: '#050a04',
@@ -3564,38 +3457,35 @@ function addTreesInstancedAAA(
   };
 
   const pineCanopyGeo = buildPineFrondCanopyGeo();
-  const pineMat = new THREE.MeshStandardMaterial({
+  const pineMat = new THREE.MeshLambertMaterial({
     map: getPineBranchAlphaTexture(),
     alphaTest: 0.34,
     side: THREE.DoubleSide,
     color: '#ffffff',
-    vertexColors: true,
-    roughness: 0.84,
-    metalness: 0.02
+    vertexColors: true
   });
   pineMat.onBeforeCompile = keepBentNormalsAndSubsurface;
 
   const decidCanopyGeo = buildDeciduousCardCanopyGeo();
-  const decidMat = new THREE.MeshStandardMaterial({
+  const decidMat = new THREE.MeshLambertMaterial({
     map: getDeciduousLeafAlphaTexture(),
     alphaTest: 0.36,
     side: THREE.DoubleSide,
     color: '#ffffff',
-    vertexColors: true,
-    roughness: 0.82,
-    metalness: 0.02
+    vertexColors: true
   });
   decidMat.onBeforeCompile = keepBentNormalsAndSubsurface;
 
   const bushGeo = buildFernBushGeo();
 
+  // Tree trunks already have baked ground AO discs — NEVER cast dynamic shadow maps (saves 1.35 MILLION shadow tris!)
   const pineTrunks = new THREE.InstancedMesh(pineTrunkGeo, trunkMat, pineCount);
-  pineTrunks.castShadow = true;
+  pineTrunks.castShadow = false;
   const pineCrowns = new THREE.InstancedMesh(pineCanopyGeo, pineMat, pineCount);
   pineCrowns.castShadow = false;
 
   const decidTrunks = new THREE.InstancedMesh(decidTrunkGeo, trunkMat, decidCount);
-  decidTrunks.castShadow = true;
+  decidTrunks.castShadow = false;
   const decidCrowns = new THREE.InstancedMesh(decidCanopyGeo, decidMat, decidCount);
   decidCrowns.castShadow = false;
 
@@ -3719,18 +3609,17 @@ function addTreesInstancedAAA(
   bushes.count = placedBushes;
   group.add(aoDiscs, pineTrunks, pineCrowns, decidTrunks, decidCrowns, bushes);
 
-  // ---------- FORZA HORIZON 6: 3,400 INSTANCED 3D ROADSIDE WILD-GRASS CLUMPS (1 DRAW CALL!) ----------
-  if (fh6Assets.wildGrassClump) {
-    const grassCount = Math.round(count * 3.8);
-    const grassMat = new THREE.MeshStandardMaterial({
-      color: '#3f6b24',
+  // ---------- ULTRA-LIGHT INSTANCED ROADSIDE GRASS TUFTS (12 tris/tuft instead of 208 -> saves 850k tris!) ----------
+  const grassCount = quality === 'low' ? 0 : quality === 'medium' ? 360 : quality === 'high' ? 680 : 1050;
+  if (grassCount > 0) {
+    const grassGeo = buildFastGrassTuftGeo();
+    const grassMat = new THREE.MeshLambertMaterial({
+      color: '#4a7a2c',
       vertexColors: true,
-      roughness: 0.78,
-      metalness: 0.02,
       side: THREE.DoubleSide
     });
-    const grassInst = new THREE.InstancedMesh(fh6Assets.wildGrassClump, grassMat, grassCount);
-    grassInst.receiveShadow = true;
+    const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassCount);
+    grassInst.receiveShadow = false;
     let placedGrass = 0;
     const vergeSpan = Math.max(1.2, wallOff - vergeInnerOff - 1.1);
     for (let g = 0; g < grassCount * 2 && placedGrass < grassCount; g++) {
@@ -3738,7 +3627,6 @@ function addTreesInstancedAAA(
       const s = samples[sIdx];
       if (s.isPitZone || s.isTunnel) continue;
       const side = Math.random() > 0.5 ? 1 : -1;
-      // 65% lush roadside grass tufts on the trackside verge (outside curb, before stone wall!), 35% behind wooden fence
       const onVerge = Math.random() < 0.65;
       const dist = onVerge
         ? vergeInnerOff + 0.65 + Math.random() * vergeSpan
@@ -3746,7 +3634,7 @@ function addTreesInstancedAAA(
       const gx = s.pos.x + s.right.x * (side * dist);
       const gz = s.pos.z + s.right.z * (side * dist);
 
-      const gScale = onVerge ? (0.48 + Math.random() * 0.42) : (0.75 + Math.random() * 0.65);
+      const gScale = onVerge ? (0.55 + Math.random() * 0.45) : (0.85 + Math.random() * 0.65);
       dummy.position.set(gx, s.pos.y - 0.03, gz);
       dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
       dummy.scale.set(gScale * 1.15, gScale, gScale * 1.15);
@@ -3761,25 +3649,20 @@ function addTreesInstancedAAA(
     group.add(grassInst);
   }
 
-  // ---------- FORZA HORIZON 6: INSTANCED DISPLACED PHOTOGRAMMETRY CLIFF BOULDERS (2 DRAW CALLS!) ----------
+  // ---------- PHOTOGRAMMETRY CLIFF BOULDERS (Skip on low, keep crisp count on medium/high/ultra) ----------
   const scanRock = fh6Assets.pbr.get('rock');
-  if (fh6Assets.cliffBoulderA && fh6Assets.cliffBoulderB) {
-    const rockMat = new THREE.MeshStandardMaterial({
+  if (quality !== 'low' && fh6Assets.cliffBoulderA && fh6Assets.cliffBoulderB) {
+    const rockMat = new THREE.MeshLambertMaterial({
       map: scanRock ? scanRock.albedo : undefined,
-      normalMap: scanRock ? scanRock.normal : undefined,
-      normalScale: new THREE.Vector2(1.35, 1.35),
-      roughnessMap: scanRock ? scanRock.orm : undefined,
-      color: type === 'pine' ? '#8c949e' : '#7d7a72',
-      roughness: 0.90,
-      metalness: 0.04
+      color: type === 'pine' ? '#8c949e' : '#7d7a72'
     });
-    const boulderTotal = type === 'pine' ? 54 : 28;
+    const boulderTotal = type === 'pine' ? 28 : 14;
     const bInstA = new THREE.InstancedMesh(fh6Assets.cliffBoulderA, rockMat, boulderTotal);
     const bInstB = new THREE.InstancedMesh(fh6Assets.cliffBoulderB, rockMat, boulderTotal);
     bInstA.castShadow = false;
-    bInstA.receiveShadow = true;
+    bInstA.receiveShadow = false;
     bInstB.castShadow = false;
-    bInstB.receiveShadow = true;
+    bInstB.receiveShadow = false;
     let pA = 0, pB = 0;
 
     for (let b = 0; b < boulderTotal * 5 && (pA + pB) < boulderTotal * 1.4; b++) {
@@ -3818,8 +3701,8 @@ function addTreesInstancedAAA(
 }
 
 function addAlpineMountainRange(group: THREE.Group, isHighAlpine = true) {
-  const segsR = 240;
-  const segsH = 28;
+  const segsR = 120;
+  const segsH = 14;
   const maxH = isHighAlpine ? 250 : 95;
   const geo = new THREE.CylinderGeometry(860, 1340, maxH, segsR, segsH, true);
   const pos = geo.attributes.position;
@@ -3864,10 +3747,8 @@ function addAlpineMountainRange(group: THREE.Group, isHighAlpine = true) {
   geo.computeVertexNormals();
 
   const scanRock = fh6Assets.pbr.get('rock');
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshLambertMaterial({
     vertexColors: true,
-    roughness: 0.92,
-    metalness: 0.02,
     side: THREE.DoubleSide
   });
 
@@ -3889,25 +3770,16 @@ function addAlpineMountainRange(group: THREE.Group, isHighAlpine = true) {
       `#include <common>
        uniform sampler2D uMtnRock;
        uniform float uHasMtnRock;
-       varying vec3 vMtnWorldPos;
-       float mtnHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-       float mtnNoise(vec2 p) {
-         vec2 i = floor(p);
-         vec2 f = fract(p);
-         f = f * f * (3.0 - 2.0 * f);
-         return mix(mix(mtnHash(i), mtnHash(i + vec2(1,0)), f.x),
-                    mix(mtnHash(i + vec2(0,1)), mtnHash(i + vec2(1,1)), f.x), f.y);
-       }`
+       varying vec3 vMtnWorldPos;`
     ).replace(
       '#include <color_fragment>',
       `#include <color_fragment>
-       float strata = mtnNoise(vec2(vMtnWorldPos.x * 0.025 + vMtnWorldPos.z * 0.025, vMtnWorldPos.y * 0.14));
-       float fineCrag = mtnNoise(vMtnWorldPos.xz * 0.12);
+       float strata = sin(vMtnWorldPos.y * 0.24 + (vMtnWorldPos.x + vMtnWorldPos.z) * 0.015) * 0.5 + 0.5;
        if (uHasMtnRock > 0.5) {
          vec3 rScan = texture2D(uMtnRock, vec2((vMtnWorldPos.x + vMtnWorldPos.z) * 0.018, vMtnWorldPos.y * 0.032)).rgb;
-         diffuseColor.rgb *= mix(vec3(0.85), rScan * 1.65, 0.55);
+         diffuseColor.rgb *= mix(vec3(0.85), rScan * 1.55, 0.52);
        }
-       diffuseColor.rgb *= (0.76 + strata * 0.30 + fineCrag * 0.16);
+       diffuseColor.rgb *= (0.82 + strata * 0.26);
        float distKm = clamp((length(vMtnWorldPos.xz) - 650.0) / 700.0, 0.0, 1.0);
        float hazeFactor = clamp(0.40 + distKm * 0.38, 0.0, 0.80);
        vec3 horizonMistLinear = vec3(0.18, 0.29, 0.44);

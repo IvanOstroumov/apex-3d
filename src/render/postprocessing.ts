@@ -30,71 +30,40 @@ uniform float uImpactShake;
 uniform vec3 uSunScreen;
 
 void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
-  // 1. Hero-Car Protection Mask: keep the center-bottom hero vehicle 100% razor-sharp!
-  vec2 carCenter = vec2(0.50, 0.28);
-  float carDist = length((uv - carCenter) * vec2(1.18, 1.52));
-  float carProtect = smoothstep(0.20, 0.46, carDist);
-
-  // 2. Fast 6-Tap Directional Radial Motion Blur from Vanishing Point (0.50, 0.53) to Screen Periphery
-  vec2 vanishPt = vec2(0.50, 0.53);
-  vec2 radialDir = uv - vanishPt;
-  float radialDist = length(radialDir);
-  float edgeMask = smoothstep(0.09, 0.56, radialDist) * carProtect;
-
-  float blurAmount = clamp(uSpeedNorm * 0.052, 0.0, 0.056) * edgeMask;
-
   vec3 accum = inputColor.rgb;
-  float totalWeight = 1.0;
 
-  if (uSpeedNorm > 0.06 && blurAmount > 0.001) {
-    vec2 stepVec = normalize(radialDir + vec2(1e-5)) * (blurAmount / 4.0);
-    for (int i = 1; i <= 4; i++) {
-      float w = 1.0 - float(i) * 0.18;
-      vec2 sampleUv = clamp(uv - stepVec * float(i), vec2(0.001), vec2(0.999));
-      accum += texture2D(inputBuffer, sampleUv).rgb * w;
-      totalWeight += w;
+  // 1. Subtle ultra-fast 2-tap outer-edge speed streak ONLY above 250 km/h (keeps central 85% 100% razor-sharp!)
+  if (uSpeedNorm > 0.72) {
+    vec2 vanishPt = vec2(0.50, 0.52);
+    vec2 radialDir = uv - vanishPt;
+    float radialDist = length(radialDir);
+    float edgeMask = smoothstep(0.38, 0.72, radialDist);
+    float blurAmt = (uSpeedNorm - 0.72) * 0.022 * edgeMask;
+    if (blurAmt > 0.0008) {
+      vec2 stepVec = normalize(radialDir + vec2(1e-5)) * blurAmt;
+      vec3 s1 = texture2D(inputBuffer, clamp(uv - stepVec, vec2(0.001), vec2(0.999))).rgb;
+      vec3 s2 = texture2D(inputBuffer, clamp(uv - stepVec * 1.8, vec2(0.001), vec2(0.999))).rgb;
+      accum = accum * 0.62 + s1 * 0.26 + s2 * 0.12;
     }
-    accum /= totalWeight;
   }
 
-  // 3. Subtle Wide-Angle Lens Chromatic Aberration at Screen Periphery
-  float caStrength = (0.00065 * uSpeedNorm + uImpactShake * 0.0026) * edgeMask;
-  if (caStrength > 0.00015) {
-    vec2 caOffset = normalize(radialDir + vec2(1e-5)) * caStrength;
-    accum.r = mix(accum.r, texture2D(inputBuffer, clamp(uv + caOffset, vec2(0.001), vec2(0.999))).r, 0.55);
-    accum.b = mix(accum.b, texture2D(inputBuffer, clamp(uv - caOffset, vec2(0.001), vec2(0.999))).b, 0.55);
-  }
-
-  // 4. Forza Horizon 6 Volumetric Sun God-Rays, Anamorphic Glint & Multi-Element Lens Bokeh
+  // 2. Zero-texture-read analytical Golden-Hour Sun Glint & Anamorphic Streak
   if (uSunScreen.z > 0.01) {
     vec2 sunUv = uSunScreen.xy;
-    vec2 aspectFix = vec2(1.777, 1.0);
-    vec2 toSun = (uv - sunUv) * aspectFix;
+    vec2 toSun = (uv - sunUv) * vec2(1.777, 1.0);
     float sunDist = length(toSun);
-    if (sunDist < 0.72) {
-      float rayAng = atan(toSun.y, toSun.x);
-      float skyRayOcc = 0.0;
-      vec2 marchStep = (sunUv - uv) * 0.33;
-      vec2 marchUv = uv;
-      for (int s = 0; s < 3; s++) {
-        marchUv += marchStep;
-        vec3 sc = texture2D(inputBuffer, clamp(marchUv, vec2(0.002), vec2(0.998))).rgb;
-        skyRayOcc += smoothstep(0.55, 1.45, dot(sc, vec3(0.333)));
-      }
-      skyRayOcc *= 0.333;
-
-      float rayShafts = (0.82 + 0.18 * sin(rayAng * 14.0) * cos(rayAng * 6.0)) * (0.45 + 0.55 * skyRayOcc);
-      float scatter = exp(-sunDist * 3.1) * rayShafts * 0.16;
-      float anamorphic = exp(-abs(uv.y - sunUv.y) * 62.0) * exp(-abs(uv.x - sunUv.x) * 3.8) * 0.12;
-      accum += vec3(1.0, 0.80, 0.48) * (scatter + anamorphic) * uSunScreen.z;
+    if (sunDist < 0.68) {
+      float scatter = exp(-sunDist * 4.2) * 0.11;
+      float anamorphic = exp(-abs(uv.y - sunUv.y) * 72.0) * exp(-abs(uv.x - sunUv.x) * 4.5) * 0.09;
+      accum += vec3(1.0, 0.82, 0.52) * (scatter + anamorphic) * uSunScreen.z;
     }
   }
 
-  // 5. ForzaTech Filmic LUT Color Grading (Micro-Contrast Toe + Natural Foliage Saturation)
+  // 3. Crisp ForzaTech Filmic Contrast & Natural Foliage Saturation (zero extra texture reads)
   vec3 col = clamp(accum, vec3(0.0), vec3(64.0));
-  col = pow(col + vec3(1e-6), vec3(1.045));
+  col = pow(col + vec3(1e-6), vec3(1.035));
   float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  col = max(vec3(0.0), mix(vec3(luma), col, 1.12));
+  col = max(vec3(0.0), mix(vec3(luma), col, 1.10));
 
   outputColor = vec4(col, inputColor.a);
 }
@@ -104,7 +73,7 @@ class ForzaCinemaEffect extends Effect {
   constructor() {
     super('ForzaCinemaEffect', FORZA_FH6_FRAGMENT, {
       uniforms: new Map<string, THREE.Uniform>([
-        ['uSpeedNorm', new THREE.Uniform(0.65)],
+        ['uSpeedNorm', new THREE.Uniform(0.0)],
         ['uImpactShake', new THREE.Uniform(0.0)],
         ['uSunScreen', new THREE.Uniform(new THREE.Vector3(0.5, 0.75, 0.0))]
       ])
@@ -146,15 +115,20 @@ export class PostProcessPipeline {
 
     if (!this.enabled) {
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 1.12;
+      this.renderer.toneMappingExposure = 1.08;
       return;
     }
 
-    this.renderer.toneMapping = THREE.NoToneMapping;
+    const useHalfFloatHdr = quality === 'ultra';
+    this.renderer.toneMapping = useHalfFloatHdr ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
 
+    // Never force 4x MSAA on a 64-bit HalfFloat FBO (destroys integrated/laptop GPUs -> 6 FPS!).
+    // High uses fast 32-bit RGBA8 FBO (half memory bandwidth!) + 4-level quarter-res bloom; Ultra uses HalfFloat HDR.
     this.composer = new EffectComposer(this.renderer, {
-      frameBufferType: THREE.HalfFloatType,
-      multisampling: 4
+      frameBufferType: useHalfFloatHdr ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      multisampling: quality === 'ultra' ? 2 : 0,
+      stencilBuffer: false
     });
 
     this.composer.addPass(new RenderPass(this.scene, this.camera));
@@ -167,11 +141,12 @@ export class PostProcessPipeline {
     if (cfg.bloom) {
       this.bloomEffect = new BloomEffect({
         mipmapBlur: true,
-        resolutionScale: 0.5,
-        luminanceThreshold: 1.08,
-        luminanceSmoothing: 0.22,
-        intensity: 0.48,
-        radius: 0.55
+        levels: useHalfFloatHdr ? 6 : 4,
+        resolutionScale: 0.25,
+        luminanceThreshold: useHalfFloatHdr ? 1.12 : 0.86,
+        luminanceSmoothing: 0.20,
+        intensity: useHalfFloatHdr ? 0.42 : 0.34,
+        radius: 0.46
       });
       mainEffects.push(this.bloomEffect);
     } else {
@@ -180,11 +155,13 @@ export class PostProcessPipeline {
 
     this.vignetteEffect = new VignetteEffect({
       eskil: false,
-      offset: 0.28,
-      darkness: 0.30
+      offset: 0.30,
+      darkness: 0.26
     });
     mainEffects.push(this.vignetteEffect);
-    mainEffects.push(new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }));
+    if (useHalfFloatHdr) {
+      mainEffects.push(new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }));
+    }
 
     this.composer.addPass(new EffectPass(this.camera, ...(mainEffects as ConstructorParameters<typeof EffectPass>[1][])));
 

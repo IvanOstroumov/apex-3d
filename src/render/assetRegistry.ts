@@ -149,7 +149,7 @@ class FH6AssetRegistry {
   }
 
   private async _doPreload(renderer: THREE.WebGLRenderer): Promise<void> {
-    const maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+    const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
     const texLoader = new THREE.TextureLoader();
     const rgbeLoader = new RGBELoader();
     const gltfLoader = new GLTFLoader();

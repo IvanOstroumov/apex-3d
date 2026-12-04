@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { CarState, LiveryStyleType, PaintFinishType, TeamConfig } from '../core/types';
+import type { CarState, GameMode, LiveryStyleType, PaintFinishType, QualityPreset, TeamConfig } from '../core/types';
 import { ERS_MODE_SPECS, TIRE_COMPOUNDS } from '../core/config';
 import { getCarbonNormalTexture, getCarbonTexture, getTeamTextures } from './textures';
 import { markShared } from '../core/disposer';
@@ -1335,6 +1335,8 @@ export interface BuildCarOptions {
   isPlayer?: boolean;
   isGhost?: boolean;
   forceHeroLod?: boolean;
+  quality?: QualityPreset;
+  gameMode?: GameMode;
   customPaintColor?: string;
   customPaintFinish?: PaintFinishType;
   customLiveryStyle?: LiveryStyleType;
@@ -1351,6 +1353,8 @@ export function buildF1Car(
     isPlayer = false,
     isGhost = false,
     forceHeroLod = false,
+    quality = 'high',
+    gameMode = 'quick_race',
     customPaintColor = '',
     customPaintFinish = 'default',
     customLiveryStyle = 'stock',
@@ -1392,31 +1396,61 @@ export function buildF1Car(
       })
     : null;
 
-  const paintMat = ghostMat || new THREE.MeshPhysicalMaterial({
+  const useGlb = Boolean(fh6Assets.f1Lod0 && fh6Assets.f1Lod1);
+  // Hero player car & showroom get full LOD0 (except on 'low' preset where LOD1 keeps max FPS!).
+  // AI cars ALWAYS use LOD1 directly (eliminates ~900,000 duplicate triangles & 90+ meshes!).
+  const heroHeroic = forceHeroLod || (isPlayer && quality !== 'low');
+  const allowCarShadow = !isGhost && quality !== 'low';
+
+  const makePaintMat = (opts: {
+    map?: THREE.Texture;
+    color?: string;
+    metalness: number;
+    roughness: number;
+    clearcoat: number;
+    envMapIntensity: number;
+  }): THREE.Material => {
+    if (ghostMat) return ghostMat;
+    if (heroHeroic) {
+      return new THREE.MeshPhysicalMaterial({
+        map: opts.map,
+        color: opts.color,
+        metalness: opts.metalness,
+        roughness: opts.roughness,
+        clearcoat: opts.clearcoat,
+        clearcoatRoughness: customPaintFinish === 'matte' ? 0.45 : 0.03,
+        iridescence: customPaintFinish === 'pearl' ? 0.35 : 0.0,
+        iridescenceIOR: 1.38,
+        reflectivity: 1.0,
+        envMapIntensity: opts.envMapIntensity
+      });
+    }
+    return new THREE.MeshStandardMaterial({
+      map: opts.map,
+      color: opts.color,
+      metalness: Math.min(0.85, opts.metalness + 0.12),
+      roughness: Math.max(0.08, opts.roughness * 0.9),
+      envMapIntensity: opts.envMapIntensity * 0.92
+    });
+  };
+
+  const paintMat = makePaintMat({
     map: bodyTex,
     metalness: team.metalness,
     roughness: Math.max(0.04, team.roughness * (customPaintFinish === 'matte' ? 1.0 : 0.62)),
     clearcoat: team.clearcoat,
-    clearcoatRoughness: customPaintFinish === 'matte' ? 0.45 : 0.03,
-    iridescence: customPaintFinish === 'pearl' ? 0.35 : 0.0,
-    iridescenceIOR: 1.38,
-    reflectivity: 1.0,
     envMapIntensity: 1.65
   });
 
-  const solidPaintMat = ghostMat || new THREE.MeshPhysicalMaterial({
+  const solidPaintMat = makePaintMat({
     color: team.primaryColor,
     metalness: team.metalness,
     roughness: Math.max(0.05, team.roughness * (customPaintFinish === 'matte' ? 1.0 : 0.68)),
     clearcoat: team.clearcoat,
-    clearcoatRoughness: customPaintFinish === 'matte' ? 0.45 : 0.03,
-    iridescence: customPaintFinish === 'pearl' ? 0.35 : 0.0,
-    iridescenceIOR: 1.38,
-    reflectivity: 1.0,
     envMapIntensity: 1.65
   });
 
-  const accentMat = ghostMat || new THREE.MeshPhysicalMaterial({
+  const accentMat = makePaintMat({
     color: team.secondaryColor,
     metalness: 0.48,
     roughness: 0.14,
@@ -1424,7 +1458,7 @@ export function buildF1Car(
     envMapIntensity: 1.55
   });
 
-  const rearWingMat = ghostMat || new THREE.MeshPhysicalMaterial({
+  const rearWingMat = makePaintMat({
     map: wingTex,
     metalness: 0.34,
     roughness: 0.16,
@@ -1432,7 +1466,7 @@ export function buildF1Car(
     envMapIntensity: 1.55
   });
 
-  const finMat = ghostMat || new THREE.MeshPhysicalMaterial({
+  const finMat = makePaintMat({
     map: finTex,
     metalness: Math.max(0.38, team.metalness),
     roughness: Math.max(0.06, team.roughness * 0.7),
@@ -1440,7 +1474,7 @@ export function buildF1Car(
     envMapIntensity: 1.65
   });
 
-  const helmetMat = ghostMat || new THREE.MeshPhysicalMaterial({
+  const helmetMat = makePaintMat({
     color: team.helmetColor,
     metalness: 0.46,
     roughness: 0.09,
@@ -1455,9 +1489,6 @@ export function buildF1Car(
     roughness: 0.2,
     toneMapped: false
   });
-
-  const useGlb = Boolean(fh6Assets.f1Lod0 && fh6Assets.f1Lod1);
-  const heroHeroic = isPlayer || forceHeroLod;
 
   const matLookup: Record<string, THREE.Material> = {
     Paint_Body: paintMat,
@@ -1477,10 +1508,11 @@ export function buildF1Car(
     const grp = new THREE.Group();
     for (const [slot, geo] of Object.entries(tpl.byMat)) {
       if (isGhost && (slot === 'Mirror_Glass' || slot === 'Visor_Iridium')) continue;
+      if (!heroHeroic && (slot === 'Mirror_Glass' || slot === 'Fin_Decal')) continue;
       const m = new THREE.Mesh(geo, matLookup[slot] || (ghostMat || shared.carbonMat));
-      const casts = !isGhost && allowShadow && (slot === 'Paint_Body' || (heroHeroic && (slot === 'Paint_Solid' || slot === 'Carbon_Weave')));
-      m.castShadow = casts;
-      m.receiveShadow = !isGhost;
+      // Only main painted hull casts shadow (1 shadow draw call per car instead of 6+)!
+      m.castShadow = allowCarShadow && allowShadow && (slot === 'Paint_Body' || (heroHeroic && slot === 'Paint_Solid'));
+      m.receiveShadow = allowCarShadow;
       grp.add(m);
     }
     return grp;
@@ -1503,16 +1535,23 @@ export function buildF1Car(
     haloMesh.visible = false;
     bodyGroup.add(haloMesh);
 
-    const cabinGlassMat = ghostMat || new THREE.MeshPhysicalMaterial({
-      color: '#08101c',
-      metalness: 0.16,
-      roughness: 0.03,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.02,
-      transparent: true,
-      opacity: 0.42,
-      envMapIntensity: 1.85
-    });
+    const cabinGlassMat = ghostMat || (heroHeroic
+      ? new THREE.MeshPhysicalMaterial({
+          color: '#08101c',
+          metalness: 0.16,
+          roughness: 0.03,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.02,
+          transparent: true,
+          opacity: 0.42,
+          envMapIntensity: 1.85
+        })
+      : new THREE.MeshStandardMaterial({
+          color: '#08101c',
+          metalness: 0.85,
+          roughness: 0.08,
+          envMapIntensity: 1.5
+        }));
     const headlightMat = ghostMat || new THREE.MeshStandardMaterial({
       color: '#ffffff',
       emissive: '#dff4ff',
@@ -1539,35 +1578,30 @@ export function buildF1Car(
       };
       for (const [mName, geo] of Object.entries(tpl.byMat)) {
         const mesh = new THREE.Mesh(geo, scMatMap[mName] || (ghostMat || shared.carbonMat));
-        mesh.castShadow = !isGhost && allowShadow && mName === 'SC_Body_Paint';
-        mesh.receiveShadow = !isGhost;
+        mesh.castShadow = allowCarShadow && allowShadow && mName === 'SC_Body_Paint';
+        mesh.receiveShadow = allowCarShadow;
         grp.add(mesh);
       }
       return grp;
     };
 
     if (glbScLod0) {
-      if (heroHeroic || isGhost || !glbScLod1) {
-        bodyGroup.add(buildScFromTpl(heroHeroic ? glbScLod0 : (glbScLod1 || glbScLod0), heroHeroic));
-      } else {
-        const scLod = new THREE.LOD();
-        scLod.addLevel(buildScFromTpl(glbScLod0, true), 0);
-        scLod.addLevel(buildScFromTpl(glbScLod1, false), 14);
-        bodyGroup.add(scLod);
-      }
+      // Hero player / showroom uses LOD0; AI cars & low-preset use clean LOD1 directly (zero double-LOD overhead!)
+      const activeScTpl = heroHeroic ? glbScLod0 : (glbScLod1 || glbScLod0);
+      bodyGroup.add(buildScFromTpl(activeScTpl, true));
     } else {
       const scGroup = new THREE.Group();
       const scPaintMesh = new THREE.Mesh(scGeos.paintGeo, solidPaintMat);
-      scPaintMesh.castShadow = !isGhost;
-      scPaintMesh.receiveShadow = !isGhost;
+      scPaintMesh.castShadow = allowCarShadow;
+      scPaintMesh.receiveShadow = allowCarShadow;
       scGroup.add(scPaintMesh);
 
       const scAccentMesh = new THREE.Mesh(scGeos.accentGeo, accentMat);
-      scAccentMesh.receiveShadow = !isGhost;
+      scAccentMesh.receiveShadow = allowCarShadow;
       scGroup.add(scAccentMesh);
 
       const scCarbonMesh = new THREE.Mesh(scGeos.carbonGeo, ghostMat || shared.carbonMat);
-      scCarbonMesh.receiveShadow = !isGhost;
+      scCarbonMesh.receiveShadow = allowCarShadow;
       scGroup.add(scCarbonMesh);
 
       scGroup.add(new THREE.Mesh(scGeos.chromeGeo, ghostMat || shared.titaniumExhaustMat));
@@ -1608,14 +1642,14 @@ export function buildF1Car(
       frontLip.position.set(0, -0.13, -2.10);
       frontWingGroup.add(frontLip);
 
-      // Round GT Steering Wheel + Panoramic Rearview Mirror
-      steerWheelGroup.position.set(0, 0.70, 0.36);
-      const gtRim = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.022, 12, 28), ghostMat || shared.carbonMat);
-      steerWheelGroup.add(gtRim);
-      const gtSpoke = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.035, 0.02), accentMat);
-      steerWheelGroup.add(gtSpoke);
+      // Round GT Steering Wheel + Panoramic Rearview Mirror (hero only)
+      if (heroHeroic && !isGhost) {
+        steerWheelGroup.position.set(0, 0.70, 0.36);
+        const gtRim = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.022, 12, 28), shared.carbonMat);
+        steerWheelGroup.add(gtRim);
+        const gtSpoke = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.035, 0.02), accentMat);
+        steerWheelGroup.add(gtSpoke);
 
-      if (!isGhost) {
         const mirrorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.085, 0.03), shared.carbonMat);
         mirrorFrame.position.set(0, 1.04, 0.34);
         bodyGroup.add(mirrorFrame);
@@ -1629,62 +1663,63 @@ export function buildF1Car(
   } else if (useGlb) {
     const lod0 = fh6Assets.f1Lod0!;
     const lod1 = fh6Assets.f1Lod1!;
-    if (heroHeroic || isGhost) {
-      bodyGroup.add(buildBodyFromGlb(heroHeroic ? lod0 : lod1, heroHeroic));
-    } else {
-      const bodyLod = new THREE.LOD();
-      bodyLod.addLevel(buildBodyFromGlb(lod0, true), 0);
-      bodyLod.addLevel(buildBodyFromGlb(lod1, false), 9);
-      bodyGroup.add(bodyLod);
-    }
-    bodyGroup.add(new THREE.Mesh(getF1ExtraAeroCarbonGeo(), ghostMat || shared.carbonMat));
-
     const activeTpl = heroHeroic ? lod0 : lod1;
+
+    // Single crisp LOD level per car: Player/Showroom = LOD0, AI & Low-Preset = LOD1 (zero double-LOD overhead!)
+    bodyGroup.add(buildBodyFromGlb(activeTpl, true));
+    if (heroHeroic) {
+      bodyGroup.add(new THREE.Mesh(getF1ExtraAeroCarbonGeo(), ghostMat || shared.carbonMat));
+    }
+
     haloMesh = new THREE.Mesh(activeTpl.haloGeo || shared.sharedHaloGeo, ghostMat || shared.carbonMat);
-    haloMesh.castShadow = !isGhost && heroHeroic;
+    haloMesh.castShadow = false;
     bodyGroup.add(haloMesh);
 
     for (const [slot, geo] of Object.entries(activeTpl.frontWingByMat)) {
       const fwm = new THREE.Mesh(geo, matLookup[slot] || (ghostMat || shared.carbonMat));
-      fwm.castShadow = !isGhost && heroHeroic;
+      fwm.castShadow = false;
       frontWingGroup.add(fwm);
     }
     bodyGroup.add(frontWingGroup);
 
-    for (const [slot, geo] of Object.entries(activeTpl.steerWheelByMat)) {
-      steerWheelGroup.add(new THREE.Mesh(geo, matLookup[slot] || (ghostMat || shared.carbonMat)));
+    if (heroHeroic && !isGhost) {
+      for (const [slot, geo] of Object.entries(activeTpl.steerWheelByMat)) {
+        steerWheelGroup.add(new THREE.Mesh(geo, matLookup[slot] || shared.carbonMat));
+      }
     }
 
     const drsFlapMesh = new THREE.Mesh(activeTpl.drsFlapGeo || shared.sharedDrsFlapGeo, solidPaintMat);
-    const drsDecal = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 0.18), rearWingMat);
-    drsDecal.position.set(0, 0.037, 0.03);
-    drsDecal.rotation.x = -Math.PI / 2 + 0.44;
-    drsDecal.rotation.z = Math.PI;
-    drsFlapMesh.add(drsDecal);
+    if (heroHeroic) {
+      const drsDecal = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 0.18), rearWingMat);
+      drsDecal.position.set(0, 0.037, 0.03);
+      drsDecal.rotation.x = -Math.PI / 2 + 0.44;
+      drsDecal.rotation.z = Math.PI;
+      drsFlapMesh.add(drsDecal);
+    }
     drsFlapGroup.add(drsFlapMesh);
     bodyGroup.add(drsFlapGroup);
   } else {
     // Graceful synchronous fallback before async .glb preload completes
     const paintMesh = new THREE.Mesh(shared.sharedPaintHullGeo, paintMat);
-    paintMesh.castShadow = !isGhost;
-    paintMesh.receiveShadow = !isGhost;
+    paintMesh.castShadow = allowCarShadow;
+    paintMesh.receiveShadow = allowCarShadow;
     bodyGroup.add(paintMesh);
 
     const solidMesh = new THREE.Mesh(shared.sharedSolidPaintGeo, solidPaintMat);
-    solidMesh.castShadow = !isGhost;
-    solidMesh.receiveShadow = !isGhost;
+    solidMesh.castShadow = false;
+    solidMesh.receiveShadow = allowCarShadow;
     bodyGroup.add(solidMesh);
 
     const carbonMesh = new THREE.Mesh(shared.sharedCarbonGeo, ghostMat || shared.carbonMat);
-    carbonMesh.castShadow = !isGhost;
-    carbonMesh.receiveShadow = !isGhost;
+    carbonMesh.castShadow = false;
+    carbonMesh.receiveShadow = allowCarShadow;
     bodyGroup.add(carbonMesh);
 
     bodyGroup.add(new THREE.Mesh(shared.sharedTitaniumGeo, ghostMat || shared.titaniumExhaustMat));
-    if (!isGhost) bodyGroup.add(new THREE.Mesh(shared.sharedMirrorGlassGeo, shared.mirrorGlassMat));
+    if (heroHeroic && !isGhost) bodyGroup.add(new THREE.Mesh(shared.sharedMirrorGlassGeo, shared.mirrorGlassMat));
 
     haloMesh = new THREE.Mesh(shared.sharedHaloGeo, ghostMat || shared.carbonMat);
-    haloMesh.castShadow = !isGhost;
+    haloMesh.castShadow = false;
     bodyGroup.add(haloMesh);
 
     frontWingGroup.add(
@@ -1697,13 +1732,13 @@ export function buildF1Car(
     bodyGroup.add(new THREE.Mesh(shared.sharedAccentGeo, accentMat));
     bodyGroup.add(new THREE.Mesh(shared.sharedFinDecalGeo, finMat));
 
-    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.155, 28, 20), helmetMat);
+    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.155, 18, 12), helmetMat);
     helmet.scale.set(0.94, 1.0, 1.18);
     helmet.position.set(0, 0.81, 0.10);
     bodyGroup.add(helmet);
-    if (!isGhost) {
+    if (heroHeroic && !isGhost) {
       const visor = new THREE.Mesh(
-        new THREE.SphereGeometry(0.159, 24, 14, -Math.PI * 0.36, Math.PI * 0.72, Math.PI * 0.32, Math.PI * 0.28),
+        new THREE.SphereGeometry(0.159, 16, 10, -Math.PI * 0.36, Math.PI * 0.72, Math.PI * 0.32, Math.PI * 0.28),
         shared.visorMat
       );
       visor.scale.set(0.94, 1.0, 1.19);
@@ -1712,16 +1747,20 @@ export function buildF1Car(
       bodyGroup.add(visor);
     }
 
-    steerWheelGroup.add(new THREE.Mesh(shared.sharedSteerWheelGeo, ghostMat || shared.carbonMat));
-    if (!isGhost) steerWheelGroup.add(new THREE.Mesh(shared.sharedDriverGlovesGeo, accentMat));
+    if (heroHeroic && !isGhost) {
+      steerWheelGroup.add(new THREE.Mesh(shared.sharedSteerWheelGeo, shared.carbonMat));
+      steerWheelGroup.add(new THREE.Mesh(shared.sharedDriverGlovesGeo, accentMat));
+    }
 
     const drsFlapMesh = new THREE.Mesh(shared.sharedDrsFlapGeo, solidPaintMat);
     drsFlapMesh.position.set(0, 0.015, 0.03);
-    const drsDecal = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 0.18), rearWingMat);
-    drsDecal.position.set(0, 0.022, 0.0);
-    drsDecal.rotation.x = -Math.PI / 2 + 0.44;
-    drsDecal.rotation.z = Math.PI;
-    drsFlapMesh.add(drsDecal);
+    if (heroHeroic) {
+      const drsDecal = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 0.18), rearWingMat);
+      drsDecal.position.set(0, 0.022, 0.0);
+      drsDecal.rotation.x = -Math.PI / 2 + 0.44;
+      drsDecal.rotation.z = Math.PI;
+      drsFlapMesh.add(drsDecal);
+    }
     drsFlapGroup.add(drsFlapMesh);
     bodyGroup.add(drsFlapGroup);
 
@@ -1748,13 +1787,13 @@ export function buildF1Car(
   }
   bodyGroup.add(steerWheelGroup);
 
-  // Police Red/Blue Strobe Lightbar for Cops & Robbers Mode (hidden unless state.copsRole === 'COP')
+  // Police Lightbar & Infection Aura: ONLY instantiate when in those specific game modes (saves 27+ draw calls!)
   let policeLightbarGroup: THREE.Group | undefined;
   let policeRedMat: THREE.MeshStandardMaterial | undefined;
   let policeBlueMat: THREE.MeshStandardMaterial | undefined;
   let infectionAuraMesh: THREE.Mesh | undefined;
 
-  if (!isGhost) {
+  if (!isGhost && gameMode === 'cops_robbers') {
     policeLightbarGroup = new THREE.Group();
     policeLightbarGroup.position.set(0, isRoadSupercar ? 1.27 : 1.13, isRoadSupercar ? -0.16 : -0.26);
     policeLightbarGroup.visible = false;
@@ -1778,9 +1817,10 @@ export function buildF1Car(
     bluePod.position.x = 0.26;
     policeLightbarGroup.add(redPod, bluePod);
     bodyGroup.add(policeLightbarGroup);
+  }
 
-    // Toxic Neon-Green Underglow Aura for Infection / Virus Mode (hidden unless state.infected === true)
-    const auraGeo = new THREE.RingGeometry(1.15, 2.35, 36);
+  if (!isGhost && gameMode === 'infection') {
+    const auraGeo = new THREE.RingGeometry(1.15, 2.35, 32);
     const auraMat = new THREE.MeshBasicMaterial({
       color: '#39ff14',
       transparent: true,
@@ -1886,8 +1926,8 @@ export function buildF1Car(
       const tireGeo = scW?.tireGeo || getSupercarTireGeo(wd.r, wd.w);
       const rimGeo = scW?.rimGeo || getSupercarRimGeo(wd.r, wd.w, wd.side);
       const tireMesh = new THREE.Mesh(tireGeo, ghostMat || shared.tireRubberMat);
-      tireMesh.castShadow = !isGhost && heroHeroic;
-      tireMesh.receiveShadow = !isGhost;
+      tireMesh.castShadow = false;
+      tireMesh.receiveShadow = allowCarShadow;
       spinGroup.add(tireMesh);
 
       const scRimMesh = new THREE.Mesh(
@@ -1896,7 +1936,7 @@ export function buildF1Car(
       );
       spinGroup.add(scRimMesh);
 
-      if (!isGhost) {
+      if (!isGhost && heroHeroic) {
         if (scW?.discGeo) pivot.add(new THREE.Mesh(scW.discGeo, brakeDiscMat));
         else pivot.add(new THREE.Mesh(fb.discGeo, brakeDiscMat));
         if (scW?.caliperGeo) pivot.add(new THREE.Mesh(scW.caliperGeo, accentMat));
@@ -1904,8 +1944,8 @@ export function buildF1Car(
       }
     } else if (gw?.tireGeo && gw?.rimGeo) {
       const tireMesh = new THREE.Mesh(gw.tireGeo, ghostMat || shared.tireRubberMat);
-      tireMesh.castShadow = !isGhost && heroHeroic;
-      tireMesh.receiveShadow = !isGhost;
+      tireMesh.castShadow = false;
+      tireMesh.receiveShadow = allowCarShadow;
       spinGroup.add(tireMesh);
 
       const rimMesh = new THREE.Mesh(gw.rimGeo, ghostMat || customRimMat || shared.rimAlloyMat);
@@ -1914,22 +1954,26 @@ export function buildF1Car(
 
       if (!isGhost) {
         spinGroup.add(new THREE.Mesh(gw.sideGeo, sidewallMat));
-        pivot.add(new THREE.Mesh(gw.discGeo, brakeDiscMat));
-        pivot.add(new THREE.Mesh(getBrakeCaliperGeo(wd.r, wd.side), accentMat));
+        if (heroHeroic) {
+          pivot.add(new THREE.Mesh(gw.discGeo, brakeDiscMat));
+          pivot.add(new THREE.Mesh(getBrakeCaliperGeo(wd.r, wd.side), accentMat));
+        }
       }
     } else {
       const tireRimMesh = new THREE.Mesh(fb.tireRimGeo, ghostMat || shared.wheelVertexColorMat);
-      tireRimMesh.castShadow = !isGhost && heroHeroic;
+      tireRimMesh.castShadow = false;
       spinGroup.add(tireRimMesh);
 
       if (!isGhost) {
         spinGroup.add(new THREE.Mesh(fb.sideGeo, sidewallMat));
-        pivot.add(new THREE.Mesh(fb.discGeo, brakeDiscMat));
-        pivot.add(new THREE.Mesh(getBrakeCaliperGeo(wd.r, wd.side), accentMat));
+        if (heroHeroic) {
+          pivot.add(new THREE.Mesh(fb.discGeo, brakeDiscMat));
+          pivot.add(new THREE.Mesh(getBrakeCaliperGeo(wd.r, wd.side), accentMat));
+        }
       }
     }
 
-    if (!isGhost) {
+    if (!isGhost && heroHeroic) {
       const blurDisc = new THREE.Mesh(wd.front ? shared.frontBlurGeo : shared.rearBlurGeo, wheelBlurMat);
       blurDisc.rotation.y = wd.side > 0 ? Math.PI / 2 : -Math.PI / 2;
       blurDisc.position.x = wd.side * (wd.w * 0.455);

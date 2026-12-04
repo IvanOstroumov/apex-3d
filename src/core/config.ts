@@ -1232,37 +1232,37 @@ export const QUALITY_CONFIG: Record<QualityPreset, {
     postProcessing: false,
     bloom: false,
     smaa: false,
-    treeMult: 0.45
+    treeMult: 0.28
   },
   medium: {
-    label: 'MEDIO (60 FPS)',
+    label: 'MEDIO (60+ FPS)',
+    maxDpr: 1.0,
+    shadowMapSize: 1024,
+    shadows: true,
+    postProcessing: false,
+    bloom: false,
+    smaa: false,
+    treeMult: 0.45
+  },
+  high: {
+    label: 'ALTO (AAA)',
     maxDpr: 1.25,
     shadowMapSize: 1024,
     shadows: true,
     postProcessing: true,
     bloom: true,
     smaa: false,
-    treeMult: 0.7
-  },
-  high: {
-    label: 'ALTO (AAA)',
-    maxDpr: 1.5,
-    shadowMapSize: 1024,
-    shadows: true,
-    postProcessing: true,
-    bloom: true,
-    smaa: false,
-    treeMult: 0.85
+    treeMult: 0.65
   },
   ultra: {
     label: 'ULTRA',
-    maxDpr: 2.0,
+    maxDpr: 1.5,
     shadowMapSize: 2048,
     shadows: true,
     postProcessing: true,
     bloom: true,
-    smaa: true,
-    treeMult: 1.15
+    smaa: false,
+    treeMult: 0.90
   }
 };
 
@@ -1360,7 +1360,7 @@ export const CAMERA_MODES: CameraMode[] = ['CHASE', 'T-CAM', 'COCKPIT', 'NOSE'];
 export const FIA_POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 
 export const GAME_CONSTANTS = {
-  FIXED_DT: 1 / 120,          // Crisp 120 Hz simulator physics tick-rate (2x faster CPU budget)
+  FIXED_DT: 1 / 60,           // Crisp 60 Hz deterministic physics (covers down to 15 FPS with zero slow-mo desync!)
   AIR_DENSITY: 1.225,
   GRAVITY: 9.81,
   ERS_MAX: 100,

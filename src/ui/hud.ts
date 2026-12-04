@@ -94,9 +94,12 @@ export class HUDController {
   private minimapCtx = this.minimapCanvas.getContext('2d')!;
   private minimapBounds: { minX: number; minZ: number; scale: number; ox: number; oz: number; startPos: THREE.Vector3 } | null = null;
   private minimapTrackPts: THREE.Vector3[] = [];
+  private minimapStaticCanvas: HTMLCanvasElement | null = null;
 
   private speedoCanvas = document.getElementById('speedo-dial-canvas') as HTMLCanvasElement | null;
   private speedoCtx = this.speedoCanvas ? this.speedoCanvas.getContext('2d') : null;
+  private speedoStaticCanvas: HTMLCanvasElement | null = null;
+  private speedoStaticMaxRpm = -1;
 
   private traceCanvas = document.getElementById('telemetry-trace-canvas') as HTMLCanvasElement;
   private traceCtx = this.traceCanvas.getContext('2d')!;
@@ -665,6 +668,7 @@ export class HUDController {
       oz: (h - spanZ * scale) * 0.5,
       startPos: track.samples[track.startIndex].pos
     };
+    this.minimapStaticCanvas = null;
   }
 
   showMenu(): void {
@@ -1051,68 +1055,73 @@ export class HUDController {
     const h = canvas.height;
     const cx = w * 0.5;
     const cy = h * 0.5;
-    ctx.clearRect(0, 0, w, h);
-
     const startAng = Math.PI * 0.78;
     const totalSweep = Math.PI * 1.44;
     const endAng = startAng + totalSweep;
     const rArc = 83;
-
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(cx, cy, rArc, startAng, endAng);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-    ctx.lineWidth = 6.5;
-    ctx.stroke();
-
-    const redStart = startAng + totalSweep * 0.80;
-    ctx.beginPath();
-    ctx.arc(cx, cy, rArc, redStart, endAng);
-    ctx.strokeStyle = 'rgba(255, 36, 66, 0.45)';
-    ctx.lineWidth = 6.5;
-    ctx.stroke();
-
     const maxRpm = player.team.physics.maxRpm || 15000;
+
+    // Pre-render static dial background, redline arc, ticks & numbers ONCE per maxRpm
+    if (!this.speedoStaticCanvas || this.speedoStaticMaxRpm !== maxRpm) {
+      this.speedoStaticMaxRpm = maxRpm;
+      const off = document.createElement('canvas');
+      off.width = w;
+      off.height = h;
+      const octx = off.getContext('2d')!;
+      octx.lineCap = 'round';
+      octx.beginPath();
+      octx.arc(cx, cy, rArc, startAng, endAng);
+      octx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      octx.lineWidth = 6.5;
+      octx.stroke();
+
+      const redStart = startAng + totalSweep * 0.80;
+      octx.beginPath();
+      octx.arc(cx, cy, rArc, redStart, endAng);
+      octx.strokeStyle = 'rgba(255, 36, 66, 0.45)';
+      octx.lineWidth = 6.5;
+      octx.stroke();
+
+      octx.font = '800 8.5px "Segoe UI", system-ui, sans-serif';
+      octx.textAlign = 'center';
+      octx.textBaseline = 'middle';
+      const nMajor = 10;
+      const maxDialNum = Math.round(maxRpm / 1000);
+      for (let i = 0; i <= nMajor * 2; i++) {
+        const f = i / (nMajor * 2);
+        const a = startAng + totalSweep * f;
+        const isMajor = i % 2 === 0;
+        const rOuter = 76;
+        const rInner = isMajor ? 68.5 : 72.5;
+        octx.beginPath();
+        octx.moveTo(cx + Math.cos(a) * rInner, cy + Math.sin(a) * rInner);
+        octx.lineTo(cx + Math.cos(a) * rOuter, cy + Math.sin(a) * rOuter);
+        octx.strokeStyle = f >= 0.8 ? '#ff3855' : isMajor ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.34)';
+        octx.lineWidth = isMajor ? 1.8 : 1.0;
+        octx.stroke();
+
+        if (isMajor && i % 4 === 0) {
+          octx.fillStyle = f >= 0.8 ? '#ff556e' : 'rgba(255,255,255,0.65)';
+          octx.fillText(String(Math.round(f * maxDialNum)), cx + Math.cos(a) * 59, cy + Math.sin(a) * 59);
+        }
+      }
+      this.speedoStaticCanvas = off;
+    }
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(this.speedoStaticCanvas, 0, 0);
+
     const minDialRpm = maxRpm > 11000 ? 3800 : 1000;
     const rpmNorm = THREE.MathUtils.clamp((player.rpm - minDialRpm) / Math.max(2000, maxRpm - minDialRpm), 0, 1);
     const needleAng = startAng + totalSweep * rpmNorm;
 
+    ctx.lineCap = 'round';
     if (rpmNorm > 0.01) {
-      const grad = ctx.createLinearGradient(cx - rArc, cy, cx + rArc, cy);
-      grad.addColorStop(0.0, '#00e5ff');
-      grad.addColorStop(0.72, '#eefaff');
-      grad.addColorStop(1.0, '#ff1e42');
       ctx.beginPath();
       ctx.arc(cx, cy, rArc, startAng, needleAng);
-      ctx.strokeStyle = grad;
+      ctx.strokeStyle = rpmNorm > 0.82 ? '#ff2442' : '#00e5ff';
       ctx.lineWidth = 6.5;
       ctx.stroke();
-    }
-
-    ctx.font = '800 8.5px "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const nMajor = 10;
-    const maxDialNum = Math.round(maxRpm / 1000);
-    for (let i = 0; i <= nMajor * 2; i++) {
-      const f = i / (nMajor * 2);
-      const a = startAng + totalSweep * f;
-      const isMajor = i % 2 === 0;
-      const rOuter = 76;
-      const rInner = isMajor ? 68.5 : 72.5;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * rInner, cy + Math.sin(a) * rInner);
-      ctx.lineTo(cx + Math.cos(a) * rOuter, cy + Math.sin(a) * rOuter);
-      ctx.strokeStyle = f >= 0.8 ? '#ff3855' : isMajor ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.34)';
-      ctx.lineWidth = isMajor ? 1.8 : 1.0;
-      ctx.stroke();
-
-      if (isMajor && i % 4 === 0) {
-        const tx = cx + Math.cos(a) * 59;
-        const ty = cy + Math.sin(a) * 59;
-        ctx.fillStyle = f >= 0.8 ? '#ff556e' : 'rgba(255,255,255,0.65)';
-        ctx.fillText(String(Math.round(f * maxDialNum)), tx, ty);
-      }
     }
 
     if (player.throttleInput > 0.02) {
@@ -1142,8 +1151,6 @@ export class HUDController {
     ctx.lineTo(46, 1.6);
     ctx.closePath();
     ctx.fillStyle = rpmNorm > 0.84 ? '#ff2a48' : '#ffffff';
-    ctx.shadowColor = rpmNorm > 0.84 ? '#ff1e38' : '#00e5ff';
-    ctx.shadowBlur = 0;
     ctx.fill();
     ctx.restore();
   }
@@ -1196,68 +1203,82 @@ export class HUDController {
     const h = this.minimapCanvas.height;
     const { minX, minZ, scale, ox, oz, startPos } = this.minimapBounds;
 
+    // Pre-render static track rings + 3-layer circuit outline ONCE per track
+    if (!this.minimapStaticCanvas) {
+      const off = document.createElement('canvas');
+      off.width = w;
+      off.height = h;
+      const octx = off.getContext('2d')!;
+      octx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+      octx.lineWidth = 1;
+      octx.beginPath(); octx.arc(w * 0.5, h * 0.5, w * 0.44, 0, Math.PI * 2); octx.stroke();
+      octx.beginPath(); octx.arc(w * 0.5, h * 0.5, w * 0.25, 0, Math.PI * 2); octx.stroke();
+
+      octx.beginPath();
+      this.minimapTrackPts.forEach((p, i) => {
+        const x = ox + (p.x - minX) * scale;
+        const y = oz + (p.z - minZ) * scale;
+        if (i === 0) octx.moveTo(x, y);
+        else octx.lineTo(x, y);
+      });
+      octx.closePath();
+      octx.lineJoin = 'round';
+      octx.strokeStyle = 'rgba(8, 14, 24, 0.72)';
+      octx.lineWidth = 8.0;
+      octx.stroke();
+      octx.strokeStyle = 'rgba(0, 210, 255, 0.32)';
+      octx.lineWidth = 6.2;
+      octx.stroke();
+      octx.strokeStyle = '#29e8ff';
+      octx.lineWidth = 2.8;
+      octx.stroke();
+
+      const sx = ox + (startPos.x - minX) * scale;
+      const sy = oz + (startPos.z - minZ) * scale;
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(sx - 4, sy - 2, 8, 4);
+      this.minimapStaticCanvas = off;
+    }
+
     ctx.clearRect(0, 0, w, h);
-    ctx.save();
+    ctx.drawImage(this.minimapStaticCanvas, 0, 0);
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.arc(w * 0.5, h * 0.5, w * 0.44, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.arc(w * 0.5, h * 0.5, w * 0.25, 0, Math.PI * 2); ctx.stroke();
-
-    ctx.beginPath();
-    this.minimapTrackPts.forEach((p, i) => {
-      const x = ox + (p.x - minX) * scale;
-      const y = oz + (p.z - minZ) * scale;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.closePath();
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(8, 14, 24, 0.72)';
-    ctx.lineWidth = 8.0;
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(0, 210, 255, 0.32)';
-    ctx.lineWidth = 6.2;
-    ctx.stroke();
-    ctx.strokeStyle = '#29e8ff';
-    ctx.lineWidth = 2.8;
-    ctx.stroke();
-
-    const sx = ox + (startPos.x - minX) * scale;
-    const sy = oz + (startPos.z - minZ) * scale;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(sx - 4, sy - 2, 8, 4);
-
-    const ordered = [...cars].sort((a, b) => (a.isPlayer ? 1 : b.isPlayer ? -1 : 0));
-    for (const c of ordered) {
+    let playerCar: CarState | null = null;
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i];
+      if (c.isPlayer) {
+        playerCar = c;
+        continue;
+      }
       const cx = ox + (c.pos.x - minX) * scale;
       const cy = oz + (c.pos.z - minZ) * scale;
       const dotColor = c.team.id === 'monster' ? '#39ff14'
         : c.team.id === 'mercedes' ? '#00d2be'
         : c.team.id === 'redbull' ? '#ffd300'
         : c.team.primaryColor;
-      if (c.isPlayer) {
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(Math.atan2(Math.cos(c.yaw), Math.sin(c.yaw)));
-        ctx.beginPath();
-        ctx.moveTo(8, 0);
-        ctx.lineTo(-5.5, -5.2);
-        ctx.lineTo(-2.8, 0);
-        ctx.lineTo(-5.5, 5.2);
-        ctx.closePath();
-        ctx.fillStyle = '#ffffff';
-        ctx.shadowColor = '#00e5ff';
-        ctx.shadowBlur = 8;
-        ctx.fill();
-        ctx.restore();
-      } else {
-        ctx.beginPath(); ctx.arc(cx, cy, 3.1, 0, Math.PI * 2);
-        ctx.fillStyle = dotColor;
-        ctx.fill();
-      }
+      ctx.beginPath(); ctx.arc(cx, cy, 3.1, 0, Math.PI * 2);
+      ctx.fillStyle = dotColor;
+      ctx.fill();
     }
-    ctx.restore();
+    if (playerCar) {
+      const cx = ox + (playerCar.pos.x - minX) * scale;
+      const cy = oz + (playerCar.pos.z - minZ) * scale;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(Math.atan2(Math.cos(playerCar.yaw), Math.sin(playerCar.yaw)));
+      ctx.beginPath();
+      ctx.moveTo(8, 0);
+      ctx.lineTo(-5.5, -5.2);
+      ctx.lineTo(-2.8, 0);
+      ctx.lineTo(-5.5, 5.2);
+      ctx.closePath();
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = '#00e5ff';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   renderTelemetryTrace(trace: TelemetryTracePoint[]): void {

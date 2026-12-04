@@ -20,14 +20,14 @@ function makeCanvas(w: number, h: number) {
 
 function finalizeTexture(
   canvas: HTMLCanvasElement,
-  { repeatX = 1, repeatY = 1, srgb = true, anisotropy = 8 } = {}
+  { repeatX = 1, repeatY = 1, srgb = true, anisotropy = 4 } = {}
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = repeatX > 1 ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   tex.wrapT = repeatY > 1 ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   if (repeatX > 1 || repeatY > 1) tex.repeat.set(repeatX, repeatY);
   if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = anisotropy;
+  tex.anisotropy = Math.min(4, anisotropy);
   tex.needsUpdate = true;
   return markShared(tex);
 }

@@ -131,6 +131,8 @@ export class ApexGPGame {
   // Camera scratch vectors
   private camPosSmooth = new THREE.Vector3();
   private camLookSmooth = new THREE.Vector3();
+  private camYawSmooth = 0;
+  private camLongLag = 0;
   private _camFwd = new THREE.Vector3();
   private _camRight = new THREE.Vector3();
   private _camDesiredPos = new THREE.Vector3();
@@ -168,6 +170,7 @@ export class ApexGPGame {
   constructor() {
     this._initRenderer();
     this.showroom = new ShowroomStage(this.scene, this.camera, this.renderer.domElement);
+    this.showroom.setReflectorEnabled(this.settings.quality !== 'low');
     this.input = new InputManager({
       onCameraCycle: () => { if (this.mode === 'RACE' && !this.paused) this.cycleCamera(); },
       onPause: () => { if (this.mode === 'RACE' && !this.finishShown) this.togglePause(); },
@@ -273,7 +276,7 @@ export class ApexGPGame {
     this.renderer.setPixelRatio(this.currentDpr);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = qCfg.shadows;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 
@@ -291,6 +294,7 @@ export class ApexGPGame {
     this.currentDpr = Math.min(window.devicePixelRatio || 1, qCfg.maxDpr);
     this.renderer.setPixelRatio(this.currentDpr);
     this.renderer.shadowMap.enabled = qCfg.shadows;
+    this.showroom?.setReflectorEnabled(quality !== 'low');
     this.post.rebuild(quality);
     this.post.setSize(window.innerWidth, window.innerHeight);
   }
@@ -1556,6 +1560,8 @@ export class ApexGPGame {
         overrideNumber: entry.number,
         tireBandColor: TIRE_COMPOUNDS[entry.compound].color,
         isPlayer: entry.isPlayer,
+        quality: this.settings.quality,
+        gameMode: this.settings.mode,
         ...customOpts
       });
       if (entry.isRemotePlayer && entry.driverName) {
@@ -1763,9 +1769,6 @@ export class ApexGPGame {
         ? 0
         : (this.settings.damageMult ?? 100) / 100;
     const colEvents = resolveCarCollisions(this.cars, dmgScale);
-    if (this.multiplayer.isConnected) {
-      this.multiplayer.broadcastLocalTelemetry(this.player, this.raceClock);
-    }
 
     if (
       this.raceActive &&
@@ -2097,7 +2100,8 @@ export class ApexGPGame {
     const baseFov = (mode === 'CHASE' ? 76 : mode === 'T-CAM' ? 68 : mode === 'COCKPIT' ? 74 : 70) + this.settings.fovOffset;
     const speedFovMult = (this.settings.speedFovIntensity ?? 100) / 100;
     const targetFov = baseFov + speedNorm * 9.0 * speedFovMult;
-    const nextFov = this.camera.fov + (targetFov - this.camera.fov) * Math.min(1, dt * 5);
+    const fovBlend = 1 - Math.exp(-6.0 * dt);
+    const nextFov = this.camera.fov + (targetFov - this.camera.fov) * fovBlend;
     if (Math.abs(nextFov - this.camera.fov) > 0.015) {
       this.camera.fov = nextFov;
       this.camera.updateProjectionMatrix();
@@ -2113,26 +2117,42 @@ export class ApexGPGame {
     if (this.replayActive) {
       desiredPos.copy(anchorPos).addScaledVector(fwd, 9.5).addScaledVector(right, 6.2);
       desiredPos.y += 3.8;
-      this.camera.position.lerp(desiredPos, Math.min(1, dt * 4));
+      this.camera.position.lerp(desiredPos, 1 - Math.exp(-4.5 * dt));
       this.camera.lookAt(anchorPos.x, anchorPos.y + 0.65, anchorPos.z);
     } else if (mode === 'CHASE') {
-      // Forza Horizon 4 wide-angle low planted chase camera framing (FOV 76–85°)
-      const dist = 4.45 + speedNorm * 0.45 - seatFore * 2.5;
-      const height = 1.56 + speedNorm * 0.11 + seatH * 1.8;
-      desiredPos.copy(anchorPos).addScaledVector(fwd, -dist).addScaledVector(right, -p.steerInput * 0.55);
-      desiredPos.y += height;
-
-      desiredLook.copy(anchorPos).addScaledVector(fwd, 14.5).addScaledVector(right, -p.steerInput * 1.1);
-      desiredLook.y += 0.88 + pitchOff * 0.4;
-
+      // Heading-smoothed Chase Camera anchored strictly to interpolated car position:
+      // ZERO forward/backward rubber-banding on frame-time dips while preserving silky Forza corner swing!
       if (!this.cameraInitialized) {
-        this.camPosSmooth.copy(desiredPos);
-        this.camLookSmooth.copy(desiredLook);
+        this.camYawSmooth = anchorYaw;
+        this.camLongLag = 0;
         this.cameraInitialized = true;
       } else {
-        this.camPosSmooth.lerp(desiredPos, Math.min(1, dt * 12));
-        this.camLookSmooth.lerp(desiredLook, Math.min(1, dt * 15));
+        let dYaw = anchorYaw - this.camYawSmooth;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        this.camYawSmooth += dYaw * (1 - Math.exp(-10.5 * dt));
+        const targetLag = THREE.MathUtils.clamp(p.longAccel * 0.010, -0.20, 0.26);
+        this.camLongLag += (targetLag - this.camLongLag) * (1 - Math.exp(-7.5 * dt));
       }
+
+      const camSin = Math.sin(this.camYawSmooth);
+      const camCos = Math.cos(this.camYawSmooth);
+      const camRightX = -camCos;
+      const camRightZ = camSin;
+      const dist = 4.45 + speedNorm * 0.45 + this.camLongLag - seatFore * 2.5;
+      const height = 1.56 + speedNorm * 0.11 + seatH * 1.8;
+
+      this.camPosSmooth.set(
+        anchorPos.x - camSin * dist - camRightX * (p.steerInput * 0.45),
+        anchorPos.y + height + Math.sin(p.roadPitch) * dist * 0.65,
+        anchorPos.z - camCos * dist - camRightZ * (p.steerInput * 0.45)
+      );
+      this.camLookSmooth.set(
+        anchorPos.x + camSin * 14.5 - camRightX * (p.steerInput * 0.9),
+        anchorPos.y + 0.88 + pitchOff * 0.4 - Math.sin(p.roadPitch) * 6.0,
+        anchorPos.z + camCos * 14.5 - camRightZ * (p.steerInput * 0.9)
+      );
+
       this.camera.position.copy(this.camPosSmooth);
       this.camera.lookAt(this.camLookSmooth);
     } else if (mode === 'T-CAM') {
@@ -2166,7 +2186,7 @@ export class ApexGPGame {
     }
     this.impactShake = Math.max(0, this.impactShake - dt * 3.5);
 
-    if (this.track?.dirLight) {
+    if (this.track?.dirLight && this.renderer.shadowMap.enabled && this.track.dirLight.castShadow) {
       const sunOff = this.track.config.sunPos;
       // Texel-snap directional shadow frustum so shadows NEVER shimmer at high speed!
       const snapDirX = Math.round((anchorPos.x + fwd.x * 16) * 2) * 0.5;
@@ -2180,7 +2200,7 @@ export class ApexGPGame {
       this.track.dirLight.updateMatrixWorld();
       this.track.dirLight.target.updateMatrixWorld();
 
-      if (this.track.heroShadowLight) {
+      if (this.track.heroShadowLight && this.track.heroShadowLight.castShadow) {
         const snapX = Math.round((anchorPos.x + fwd.x * 4.0) * 8) / 8;
         const snapZ = Math.round((anchorPos.z + fwd.z * 4.0) * 8) / 8;
         this.track.heroShadowLight.position.set(
@@ -2194,7 +2214,7 @@ export class ApexGPGame {
       }
     }
 
-    // Project Sun Position into Screen Space for Subtle Optical Lens Flare & Crepuscular Rays
+    // Project Sun Position into Screen Space for Subtle Optical Lens Flare
     let sunU = 0.5;
     let sunV = 0.75;
     let sunVis = 0.0;
@@ -2230,15 +2250,16 @@ export class ApexGPGame {
   private _updateAdaptiveGovernor(dt: number): void {
     if (!this.settings.adaptiveFpsGovernor) return;
     this.dprCheckTimer += dt;
-    if (this.dprCheckTimer < 2.0) return;
+    if (this.dprCheckTimer < 1.8) return;
     this.dprCheckTimer = 0;
 
     const maxDpr = Math.min(window.devicePixelRatio || 1, QUALITY_CONFIG[this.settings.quality].maxDpr);
-    if (this.fpsSmooth < 50 && this.currentDpr > 1.0) {
-      this.currentDpr = Math.max(1.0, this.currentDpr - 0.12);
+    const minDpr = this.settings.quality === 'low' ? 0.85 : 0.90;
+    if (this.fpsSmooth < 46 && this.currentDpr > minDpr) {
+      this.currentDpr = Math.max(minDpr, this.currentDpr - 0.12);
       this.renderer.setPixelRatio(this.currentDpr);
       this.post.setSize(window.innerWidth, window.innerHeight);
-    } else if (this.fpsSmooth > 57 && this.currentDpr < maxDpr) {
+    } else if (this.fpsSmooth > 56 && this.currentDpr < maxDpr) {
       this.currentDpr = Math.min(maxDpr, this.currentDpr + 0.08);
       this.renderer.setPixelRatio(this.currentDpr);
       this.post.setSize(window.innerWidth, window.innerHeight);
@@ -2248,7 +2269,7 @@ export class ApexGPGame {
   private _loop(now: number): void {
     requestAnimationFrame((t) => this._loop(t));
 
-    const rawDt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
+    const rawDt = Math.min(0.066, Math.max(0.001, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
     this.fpsSmooth += (1 / rawDt - this.fpsSmooth) * 0.08;
 
@@ -2344,7 +2365,7 @@ export class ApexGPGame {
           .normalize();
       }
 
-      // Pit-Crew live countdown pill (diff-guarded once per render frame, never 120Hz!)
+      // Pit-Crew live countdown pill (diff-guarded once per render frame)
       if (this._launchPillEl) {
         if (this.raceActive && this.player.inPit && this.player.pitTimer > 0) {
           const txt = `🔧 PIT CREW: ${this.player.pitTimer.toFixed(1)}s • GOMME ${this.player.compound.toUpperCase()} + ALA + MOTORE`;
@@ -2377,15 +2398,19 @@ export class ApexGPGame {
         this._updateRaceCamera(rawDt);
       } else {
         this.accumulator += rawDt;
-        const fixedDt = GAME_CONSTANTS.FIXED_DT; // 1/120 s (120Hz crisp sim!)
+        const fixedDt = GAME_CONSTANTS.FIXED_DT; // 1/60 s (covers down to 15 FPS with ZERO slow-motion desync!)
         let steps = 0;
         while (this.accumulator >= fixedDt && steps < 4) {
           this._stepSimulation(fixedDt);
           this.accumulator -= fixedDt;
           steps++;
         }
-        // Clamp excess accumulator smoothly instead of zeroing (zeroing snaps alpha -> 0 and jumps cars backwards!)
         if (this.accumulator >= fixedDt) this.accumulator = fixedDt * 0.99;
+
+        // Broadcast local telemetry cleanly once per render frame (throttled to ~30Hz inside multiplayer)
+        if (this.multiplayer.isConnected) {
+          this.multiplayer.broadcastLocalTelemetry(this.player, this.raceClock);
+        }
 
         const alpha = THREE.MathUtils.clamp(this.accumulator / fixedDt, 0, 1);
         for (let i = 0; i < this.cars.length; i++) {
