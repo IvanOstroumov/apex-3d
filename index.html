@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>APEX GP 3D — AAA Formula 1 Simulator (240Hz)</title>
+  <link rel="stylesheet" href="/src/styles/style.css" />
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- =========================================================
+       MAIN MENU / AAA 3D SHOWROOM OVERLAY
+       ========================================================= -->
+  <div id="menu-overlay">
+    <header class="menu-header">
+      <div class="brand">
+        <span class="brand-badge">F1</span>
+        <h1>APEX GP <span class="accent">3D</span></h1>
+      </div>
+      <div class="header-hints">
+        <span id="license-pill" class="hint-pill license-tag" title="Patente Pilota FIA (Safety &amp; Skill Rating)">🪪 LICENZA S • 1500 SR</span>
+        <span id="gamepad-pill" class="hint-pill hidden">🎮 Gamepad</span>
+        <button id="btn-lang-toggle" class="icon-btn lang-btn" title="Cambia Lingua / Switch Language (IT / EN)">🇮🇹 IT</button>
+        <button id="btn-mute-menu" class="icon-btn" title="Attiva/Disattiva Audio (M)">🔊 Audio ON</button>
+      </div>
+    </header>
+
+    <div class="menu-body">
+      <!-- Left Main Navigation Dock (Play, Garage, Multiplayer, Wiki, Settings) -->
+      <nav class="menu-nav-dock">
+        <button id="nav-btn-play" class="nav-dock-btn nav-play-cta">
+          <span class="nav-dock-icon">▶</span>
+          <span id="ui-nav-play">▶ GIOCA</span>
+        </button>
+        <button id="nav-btn-garage" class="nav-dock-btn active">
+          <span class="nav-dock-icon">🏎️</span>
+          <span id="ui-nav-garage">🏎️ GARAGE F1</span>
+        </button>
+        <button id="nav-btn-multiplayer" class="nav-dock-btn">
+          <span class="nav-dock-icon">🌐</span>
+          <span id="ui-nav-multiplayer">🌐 MULTIPLAYER</span>
+        </button>
+        <button id="btn-open-wiki-menu" class="nav-dock-btn" title="Enciclopedia &amp; Guida Meccaniche F1 (W)">
+          <span class="nav-dock-icon">📖</span>
+          <span id="ui-nav-wiki">📖 WIKI F1</span>
+        </button>
+        <button id="btn-open-settings-menu" class="nav-dock-btn" title="Impostazioni Avanzate Simulatore (O)">
+          <span class="nav-dock-icon">⚙️</span>
+          <span id="ui-nav-settings">⚙️ IMPOSTAZIONI</span>
+        </button>
+      </nav>
+
+      <!-- VIEW 1: 3D GARAGE / SHOWROOM (10 F1 Scuderias + 12 Supercars/Hypercars + Paint & Quick Tuning) -->
+      <aside id="menu-view-garage" class="panel panel-garage">
+        <div class="panel-title">
+          <span class="step-num">01</span>
+          <h2 id="ui-panel1-title">PARCO AUTO (22 VEICOLI) &amp; ASSETTO</h2>
+        </div>
+
+        <div class="garage-cat-tabs">
+          <button id="btn-cat-f1" class="garage-cat-btn active" type="button">🏎️ F1 (10)</button>
+          <button id="btn-cat-supercars" class="garage-cat-btn" type="button">🚘 SUPERCAR (12)</button>
+          <button id="btn-cat-custom" class="garage-cat-btn" type="button">🎨 VERNICE &amp; TUNING</button>
+        </div>
+
+        <div id="garage-main-pane">
+          <div id="team-list" class="team-list-grid"></div>
+
+          <div class="car-specs">
+            <div class="car-specs-head">
+              <span id="spec-number" class="spec-number">#16</span>
+              <div>
+                <h3 id="spec-team-name">Scuderia Ferrari</h3>
+                <p id="spec-tagline">Bilanciata, grande trazione</p>
+              </div>
+            </div>
+            <div class="stats-grid">
+              <div class="stat-row">
+                <div class="stat-label"><span id="ui-stat-speed">VELOCITÀ</span><span id="val-speed">95</span></div>
+                <div class="stat-bar"><div id="bar-speed" class="stat-fill"></div></div>
+              </div>
+              <div class="stat-row">
+                <div class="stat-label"><span id="ui-stat-accel">ACCEL.</span><span id="val-accel">97</span></div>
+                <div class="stat-bar"><div id="bar-accel" class="stat-fill"></div></div>
+              </div>
+              <div class="stat-row">
+                <div class="stat-label"><span id="ui-stat-grip">GRIP</span><span id="val-grip">93</span></div>
+                <div class="stat-bar"><div id="bar-grip" class="stat-fill"></div></div>
+              </div>
+              <div class="stat-row">
+                <div class="stat-label"><span id="ui-stat-aero">AERO/TRAZ.</span><span id="val-boost">93</span></div>
+                <div class="stat-bar"><div id="bar-boost" class="stat-fill"></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Aesthetic Customization & Quick Tuning Pane -->
+        <div id="garage-custom-pane" class="garage-custom-pane hidden">
+          <div class="custom-group">
+            <div class="custom-row-head">
+              <span class="setup-label">COLORE CARROZZERIA &amp; VERNICE</span>
+              <button id="btn-paint-reset" class="mini-reset-btn" type="button">↺ Livrea Originale</button>
+            </div>
+            <div class="paint-picker-row">
+              <input type="color" id="opt-paint-color" class="color-wheel-input" value="#e10600" title="Seleziona Colore Carrozzeria" />
+              <div class="paint-swatches">
+                <button type="button" class="paint-swatch-btn" data-color="#e10600" style="background:#e10600" title="Rosso Corsa"></button>
+                <button type="button" class="paint-swatch-btn" data-color="#ffd300" style="background:#ffd300" title="Giallo Modena"></button>
+                <button type="button" class="paint-swatch-btn" data-color="#39ff14" style="background:#39ff14" title="Verde Mantis"></button>
+                <button type="button" class="paint-swatch-btn" data-color="#00a8ff" style="background:#00a8ff" title="Azzurro Miami"></button>
+                <button type="button" class="paint-swatch-btn" data-color="#ff6600" style="background:#ff6600" title="Arancio Papaya"></button>
+                <button type="button" class="paint-swatch-btn" data-color="#8b00ff" style="background:#8b00ff" title="Viola Hyper"></button>
+                <button type="button" class="paint-swatch-btn" data-color="#f4f7fc" style="background:#f4f7fc" title="Bianco Perla"></button>
+                <button type="button" class="paint-swatch-btn" data-color="#181c24" style="background:#181c24" title="Nero Stealth"></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="custom-selects-grid">
+            <label class="custom-cell">
+              <span class="setup-label">FINITURA VERNICE</span>
+              <select id="opt-paint-finish" class="mini-select">
+                <option value="default" selected>Finitura: Originale</option>
+                <option value="metallic">Vernice Metallizzata</option>
+                <option value="matte">Vernice Opaca (Matte)</option>
+                <option value="pearl">Vernice Perlata</option>
+                <option value="chrome">Cromata Specchio</option>
+              </select>
+            </label>
+            <label class="custom-cell">
+              <span class="setup-label">LIVREA &amp; STRISCE</span>
+              <select id="opt-livery-style" class="mini-select">
+                <option value="stock" selected>Livrea: Ufficiale</option>
+                <option value="stripes">Doppie Strisce Racing</option>
+                <option value="carbon_hood">Cofano &amp; Tetto Carbonio</option>
+              </select>
+            </label>
+            <label class="custom-cell">
+              <span class="setup-label">CERCHIONI IN LEGA</span>
+              <select id="opt-rim-color" class="mini-select">
+                <option value="" selected>Cerchi: Originali</option>
+                <option value="#dce3ee">Argento Forgiato</option>
+                <option value="#d4af37">Oro Champagne</option>
+                <option value="#14181f">Nero Satinato</option>
+                <option value="#a87948">Bronzo Corsa</option>
+                <option value="#ff1e16">Rosso Racing</option>
+                <option value="#00e5ff">Ciano Neon</option>
+              </select>
+            </label>
+            <label class="custom-cell">
+              <span class="setup-label">RAPPORTI CAMBIO</span>
+              <select id="opt-gear-ratio" class="mini-select">
+                <option value="balanced" selected>Cambio: Bilanciato</option>
+                <option value="short">Rapporti Corti (Accel.)</option>
+                <option value="long">Rapporti Lunghi (Vmax)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="custom-tuning-row">
+            <label class="slider-cell">
+              <div class="slider-head"><span>PRESSIONE GOMME</span><strong id="val-quick-psi">22.5 PSI</strong></div>
+              <input type="range" id="opt-quick-psi" min="20" max="26" step="0.5" value="22.5" />
+            </label>
+            <label class="toggle-chip custom-dmg-chip">
+              <input type="checkbox" id="opt-damage-enabled" checked />
+              <span>💥 Danni &amp; Usura Gomme Attivi</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="setup-row-clean">
+          <div class="setup-compound-group">
+            <span id="ui-compound-label" class="setup-label">MESCOLA</span>
+            <div id="compound-pills" class="pill-group">
+              <button class="pill-btn active" data-compound="soft" style="--pill-c:#ff2424">S</button>
+              <button class="pill-btn" data-compound="medium" style="--pill-c:#ffd200">M</button>
+              <button class="pill-btn" data-compound="hard" style="--pill-c:#f2f5fa">H</button>
+              <button class="pill-btn" data-compound="inter" style="--pill-c:#22e56b">I</button>
+              <button class="pill-btn" data-compound="wet" style="--pill-c:#00a8ff">W</button>
+            </div>
+          </div>
+          <select id="opt-setup" class="mini-select" title="Ingegnere di Assetto">
+            <option value="balanced" selected>Assetto: Bilanciato</option>
+            <option value="low_drag">Assetto: Scarico (Vmax)</option>
+            <option value="high_downforce">Assetto: Alto Carico</option>
+            <option value="anti_understeer">Fix Sottosterzo</option>
+            <option value="anti_oversteer">Fix Sovrasterzo</option>
+          </select>
+        </div>
+
+        <div class="setup-sliders-grid">
+          <label class="slider-cell" title="Carico Aerodinamico Ali (1 = Scarico Monza, 50 = Massimo Carico)">
+            <div class="slider-head"><span id="ui-slider-wing">ALA</span><strong id="val-wing-slider">25</strong></div>
+            <input type="range" id="opt-wing-slider" min="1" max="50" value="25" />
+          </label>
+          <label class="slider-cell" title="Ripartizione Frenata Anteriore (52% - 64%)">
+            <div class="slider-head"><span id="ui-slider-brakes">FRENI</span><strong id="val-bias-slider">57%</strong></div>
+            <input type="range" id="opt-bias-slider" min="52" max="64" value="57" />
+          </label>
+          <label class="slider-cell" title="Rigidità Sospensioni &amp; Altezza Fondo (1 - 20)">
+            <div class="slider-head"><span id="ui-slider-susp">SOSP.</span><strong id="val-susp-slider">10</strong></div>
+            <input type="range" id="opt-susp-slider" min="1" max="20" value="10" />
+          </label>
+        </div>
+
+        <div class="assists-grid">
+          <label class="toggle-chip"><input type="checkbox" id="opt-abs" checked /> <span>ABS</span></label>
+          <label class="toggle-chip"><input type="checkbox" id="opt-line" checked /> <span id="ui-assist-line">Linea 3D</span></label>
+          <label class="toggle-chip"><input type="checkbox" id="opt-manual" /> <span id="ui-assist-manual">Cambio Man.</span></label>
+          <select id="opt-tc" class="mini-select" title="Traction Control">
+            <option value="off">TC: OFF</option>
+            <option value="med" selected>TC: MED</option>
+            <option value="full">TC: FULL</option>
+          </select>
+        </div>
+      </aside>
+
+      <!-- VIEW 2: DEDICATED PLAY / RACE & CIRCUIT HUB (9 Modalità Sim & Arcade + Orario + Meteo) -->
+      <section id="menu-view-play" class="panel panel-play-hub hidden">
+        <div class="play-hub-header">
+          <div class="panel-title">
+            <span class="step-num">02</span>
+            <h2 id="ui-panel2-title">MODALITÀ SIM &amp; ARCADE • CIRCUITO</h2>
+          </div>
+          <div id="mode-tabs" class="mode-tabs-wide">
+            <button class="mode-btn active" data-mode="quick_race" title="Gara Standard Gran Premio">GARA GP</button>
+            <button class="mode-btn" data-mode="weekend" title="Qualifica Giro Secco + Gran Premio">QUALIFICA+GP</button>
+            <button class="mode-btn" data-mode="championship" title="Campionato Mondiale su 4 Circuiti">CAMPIONATO</button>
+            <button class="mode-btn" data-mode="time_attack" title="Sfida a Tempo con Ghost Car">TIME ATTACK</button>
+            <button class="mode-btn" data-mode="track_day" title="Sessione Libera Senza Limiti &amp; Drag Race">TRACK DAY</button>
+            <button class="mode-btn" data-mode="knockout" title="Ogni 35s l'ultimo in classifica viene eliminato!">KNOCKOUT ⏱️</button>
+            <button class="mode-btn" data-mode="team_race" title="Gara a Squadre: Squadra Rossa vs Squadra Blu">SQUADRE 🔴🔵</button>
+            <button class="mode-btn" data-mode="cops_robbers" title="Guardie (Sirena [G]) vs Ladri in fuga">GUARDIE &amp; LADRI 🚓</button>
+            <button class="mode-btn" data-mode="infection" title="Auto Infetta ☣️ contagia le auto sane al contatto">INFECTION ☣️</button>
+          </div>
+        </div>
+
+        <div class="play-hub-grid">
+          <div class="play-hub-left">
+            <div id="track-list" class="track-list"></div>
+
+            <div class="config-selects-three">
+              <select id="opt-weather" class="mini-select" title="Meteo">
+                <option value="dry" selected>☀️ Asciutto</option>
+                <option value="overcast">⛅ Nuvoloso</option>
+                <option value="rain">🌧️ Pioggia</option>
+                <option value="dynamic">🌦️ Dinamico</option>
+              </select>
+              <select id="opt-tod-preset" class="mini-select" title="Orario della Giornata">
+                <option value="day" selected>☀️ Giorno</option>
+                <option value="sunset">🌅 Tramonto</option>
+                <option value="night">🌙 Notte</option>
+              </select>
+              <select id="opt-difficulty" class="mini-select" title="Difficoltà AI">
+                <option value="rookie">AI: Rookie</option>
+                <option value="pro" selected>AI: Pro</option>
+                <option value="ace">AI: Esperto</option>
+                <option value="legend">AI: Leggenda</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="play-hub-right">
+            <div class="track-preview-card-large">
+              <div class="map-view-toolbar">
+                <button id="btn-map-vector" class="map-toggle-btn active" type="button">📐 MAPPA 2D</button>
+                <button id="btn-map-satellite" class="map-toggle-btn" type="button">🛰️ SATELLITE REALE</button>
+              </div>
+              <div class="map-stage-box">
+                <canvas id="track-preview-canvas" width="340" height="175"></canvas>
+                <img id="track-satellite-img" class="track-satellite-img hidden" src="/assets/monza_satellite.jpg" alt="Satellite View" />
+                <img id="track-satellite-pip" class="track-satellite-pip" src="/assets/monza_satellite.jpg" alt="Aerial Thumbnail" title="Clicca per ingrandire Vista Satellitare" />
+              </div>
+              <div class="track-meta">
+                <div><span id="ui-meta-env" class="meta-k">AMBIENTE</span><span id="meta-env" class="meta-v">Diurno</span></div>
+                <div><span id="ui-meta-session" class="meta-k">SESSIONE</span><span id="meta-laps" class="meta-v">3 Giri</span></div>
+                <div><span id="ui-meta-layout" class="meta-k">LAYOUT</span><label class="rev-label"><input type="checkbox" id="opt-reverse" /> <span id="ui-meta-rev">Invertito</span></label></div>
+              </div>
+            </div>
+
+            <button id="btn-start-race" class="btn-primary-launch">
+              <span id="ui-launch-btn">SCENDI IN PISTA</span>
+              <span class="launch-arrow">▶</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: MULTIPLAYER ROOMS, CHAT & INVITE LINK HUB -->
+      <section id="menu-view-multiplayer" class="panel panel-play-hub hidden">
+        <div class="play-hub-header">
+          <div class="panel-title">
+            <span class="step-num">03</span>
+            <h2 id="ui-mp-title">LOBBY MULTIPLAYER AVANZATA (STANZE, CHAT &amp; MODALITÀ)</h2>
+          </div>
+        </div>
+
+        <div class="play-hub-grid">
+          <!-- Left Column: Driver Name, Create Room, Join by Code, Share Link & Host Settings -->
+          <div class="play-hub-left mp-col-left">
+            <div class="mp-box">
+              <label class="mp-field-label" id="ui-mp-name-label" for="mp-driver-name">IL TUO NOME PILOTA (TAG FIA)</label>
+              <input id="mp-driver-name" class="mp-text-input" type="text" maxlength="16" placeholder="PILOTA 16" value="PILOTA 16" />
+            </div>
+
+            <!-- Shown when not yet in a room -->
+            <div id="mp-setup-actions" class="mp-box">
+              <button id="btn-mp-create" class="btn-primary-launch mp-create-btn" type="button">
+                <span id="ui-mp-create-btn">➕ CREA NUOVA STANZA</span>
+              </button>
+              <div class="mp-divider"><span id="ui-mp-or-join">OPPURE ENTRA CON CODICE</span></div>
+              <div class="mp-join-row">
+                <input id="mp-join-code" class="mp-text-input mp-code-input" type="text" maxlength="12" placeholder="Es. APEX-4821" />
+                <button id="btn-mp-join" class="btn-secondary mp-join-btn" type="button">ENTRA ▶</button>
+              </div>
+            </div>
+
+            <!-- Shown when inside an active room -->
+            <div id="mp-active-room-box" class="mp-box mp-room-card hidden">
+              <div class="mp-room-head">
+                <div>
+                  <span id="ui-mp-room-code-lbl" class="meta-k">CODICE STANZA</span>
+                  <div id="mp-room-code-display" class="mp-room-code-big">APEX-0000</div>
+                </div>
+                <button id="btn-mp-leave" class="mp-leave-btn" type="button">🚪 ESCI</button>
+              </div>
+
+              <div class="mp-share-row">
+                <button id="btn-mp-copy-code" class="mp-share-btn" type="button">📋 COPIA CODICE</button>
+                <button id="btn-mp-copy-link" class="mp-share-btn accent-cyan" type="button">🔗 COPIA LINK INVITO</button>
+              </div>
+
+              <div class="mp-host-settings">
+                <div class="mp-track-summary">
+                  <span id="ui-mp-circuit-lbl" class="meta-k">CONFIGURAZIONE STANZA (HOST)</span>
+                  <strong id="mp-room-track-label">Autodromo Nazionale Monza • ☀️ Asciutto</strong>
+                </div>
+                <div class="mp-host-selects-grid">
+                  <select id="mp-opt-mode" class="mini-select" title="Modalità di Gioco Stanza">
+                    <option value="quick_race" selected>🏁 Gara Standard GP</option>
+                    <option value="time_attack">⏱️ Time Attack</option>
+                    <option value="track_day">🛞 Track Day / Free Roam</option>
+                    <option value="knockout">💀 Eliminazione (Knockout)</option>
+                    <option value="team_race">🔴🔵 Team Race (Squadre)</option>
+                    <option value="cops_robbers">🚓 Guardie e Ladri</option>
+                    <option value="infection">☣️ Infection / Virus</option>
+                  </select>
+                  <select id="mp-opt-track" class="mini-select" title="Pista Stanza">
+                    <option value="monza" selected>🇮🇹 Monza GP</option>
+                    <option value="alpine">🇦🇹 Alpine Ring</option>
+                    <option value="desert">🇧🇭 Desert Mirage</option>
+                    <option value="city">🇸🇬 Neon Marina Bay</option>
+                  </select>
+                  <select id="mp-opt-weather" class="mini-select" title="Meteo Stanza">
+                    <option value="dry" selected>☀️ Asciutto</option>
+                    <option value="overcast">⛅ Nuvoloso</option>
+                    <option value="rain">🌧️ Pioggia</option>
+                    <option value="dynamic">🌦️ Dinamico</option>
+                  </select>
+                  <select id="mp-opt-tod" class="mini-select" title="Orario Stanza">
+                    <option value="day" selected>☀️ Giorno</option>
+                    <option value="sunset">🌅 Tramonto</option>
+                    <option value="night">🌙 Notte</option>
+                  </select>
+                </div>
+                <label class="toggle-chip mp-bots-chip">
+                  <input type="checkbox" id="mp-fill-bots" checked />
+                  <span id="ui-mp-bots-lbl">🤖 Riempi griglia fino a 10 auto con Bot AI</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Connected Drivers Roster, Live Chat & Start GP -->
+          <div class="play-hub-right mp-col-right">
+            <div class="mp-roster-card">
+              <div class="mp-roster-header">
+                <span id="ui-mp-roster-title" class="setup-label">PILOTI NELLA STANZA</span>
+                <span id="mp-roster-count" class="mp-count-badge">0 / 10</span>
+              </div>
+              <div id="mp-status-pill" class="mp-status-bar">Crea una stanza o inserisci un codice per sfidare i tuoi amici.</div>
+              <div id="mp-roster-list" class="mp-roster-list"></div>
+
+              <!-- Live Lobby Chat -->
+              <div class="mp-chat-box">
+                <div id="mp-chat-list" class="mp-chat-list">
+                  <div class="mp-chat-msg"><strong style="color:#00e5ff">LOBBY:</strong> <span>Chat di stanza pronta.</span></div>
+                </div>
+                <div class="mp-chat-input-row">
+                  <input id="mp-chat-input" class="mp-text-input mp-chat-input" type="text" maxlength="140" placeholder="Scrivi in chat nella lobby... (Invio)" />
+                  <button id="btn-mp-chat-send" class="mp-share-btn accent-cyan" type="button">INVIA</button>
+                </div>
+              </div>
+            </div>
+
+            <button id="btn-mp-start-race" class="btn-primary-launch hidden" type="button">
+              <span id="ui-mp-start-btn">AVVIA SESSIONE ONLINE</span>
+              <span class="launch-arrow">▶</span>
+            </button>
+            <button id="btn-mp-toggle-ready" class="btn-secondary hidden" type="button">
+              ✓ PRONTO — IN ATTESA DELL'HOST
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       IN-RACE AAA F1 TV BROADCAST HUD
+       ========================================================= -->
+  <div id="hud-overlay" class="hidden">
+    <!-- Top Left: 10-Car Broadcast Leaderboard Tower -->
+    <div class="hud-tower">
+      <div class="tower-header">
+        <span id="hud-session-tag" class="f1-tag">APEX GP</span>
+        <span id="hud-lap-pill" class="lap-pill">GIRO 1 / 3</span>
+      </div>
+      <div id="leaderboard-list" class="leaderboard-list"></div>
+    </div>
+
+    <!-- Top Center: Virtual Rearview Mirror, FIA Flags, Arcade Status, Start Lights, Banners & Team Radio -->
+    <div class="hud-top-center">
+      <div id="rearview-mirror-wrap" class="rearview-mirror-wrap">
+        <canvas id="rearview-canvas" width="248" height="58"></canvas>
+        <span class="rearview-tag">SPECCHIETTO RETROVISORE</span>
+      </div>
+      <div id="fia-flag-pill" class="fia-flag green">🟢 BANDIERA VERDE • PISTA LIBERA</div>
+      <div id="arcade-mode-pill" class="arcade-mode-pill hidden"></div>
+      <div id="start-lights" class="start-lights hidden">
+        <div class="light-pod" id="light-1"><span></span><span></span></div>
+        <div class="light-pod" id="light-2"><span></span><span></span></div>
+        <div class="light-pod" id="light-3"><span></span><span></span></div>
+        <div class="light-pod" id="light-4"><span></span><span></span></div>
+        <div class="light-pod" id="light-5"><span></span><span></span></div>
+      </div>
+      <div id="launch-rpm-pill" class="status-pill slipstream hidden">🎯 LAUNCH CONTROL: TIENI 9.500–11.800 RPM</div>
+      <div id="race-banner" class="race-banner hidden">LIGHTS OUT!</div>
+      <div id="radio-toast" class="radio-toast hidden">
+        <div class="radio-head"><span id="ui-radio-title">📻 INGEGNERE DI PISTA</span><span class="radio-wave">▮▯▮▮▯▮</span></div>
+        <div id="radio-msg" class="radio-msg">Box this lap for fresh Softs.</div>
+      </div>
+      <div id="wrong-way-banner" class="wrong-way hidden">⚠ SENSO CONTRARIO — PREMI R</div>
+      <div id="status-badges" class="status-badges">
+        <span id="badge-slipstream" class="status-pill slipstream hidden">SCIA AERO</span>
+        <span id="badge-dirtyair" class="status-pill offtrack hidden">ARIA SPORCA</span>
+        <span id="badge-drs" class="status-pill drs hidden">DRS APERTO</span>
+        <span id="badge-pit" class="status-pill pit hidden">🔧 [P] PIT-STOP DISPONIBILE</span>
+        <span id="badge-marbles" class="status-pill offtrack hidden">⚠ MARBLES SU GOMMA</span>
+        <span id="badge-offtrack" class="status-pill offtrack hidden">⚠ TRACK LIMITS</span>
+        <span id="badge-replay" class="status-pill replay hidden">⏪ REPLAY TV — PREMI V</span>
+      </div>
+      <div id="mp-quick-chat" class="status-badges hidden" style="margin-top:4px; gap:6px;">
+        <button class="status-pill slipstream mp-qchat-btn" data-msg="🔧 Pit questo giro!" style="cursor:pointer; border:none;">[1] Pit!</button>
+        <button class="status-pill slipstream mp-qchat-btn" data-msg="😅 Scusa per il contatto!" style="cursor:pointer; border:none;">[2] Scusa!</button>
+        <button class="status-pill drs mp-qchat-btn" data-msg="🔥 Bella gara!" style="cursor:pointer; border:none;">[3] Bella gara!</button>
+        <button class="status-pill offtrack mp-qchat-btn" data-msg="⚠️ Attento in curva!" style="cursor:pointer; border:none;">[4] Attento!</button>
+      </div>
+    </div>
+
+    <!-- Top Right: Position, Lap/Sectors, Multi-Layer Tire/Fuel & Radio/Quick Actions -->
+    <div class="hud-top-right">
+      <div class="pos-box">
+        <span class="pos-label">POS</span>
+        <span id="hud-pos" class="pos-value">1</span>
+        <span id="hud-pos-total" class="pos-total">/10</span>
+      </div>
+
+      <div class="timing-box">
+        <div class="time-row">
+          <span id="ui-time-lap" class="time-k">GIRO</span>
+          <span id="hud-lap-time" class="time-v">00:00.000</span>
+        </div>
+        <div class="time-row">
+          <span id="ui-time-best" class="time-k">MIGLIORE</span>
+          <span id="hud-best-time" class="time-v best">--:--.---</span>
+        </div>
+        <div class="sectors-row">
+          <span id="sec-1" class="sec-pill">S1</span>
+          <span id="sec-2" class="sec-pill">S2</span>
+          <span id="sec-3" class="sec-pill">S3</span>
+        </div>
+        <div class="tire-status-row">
+          <span id="hud-compound-badge" class="comp-dot">S</span>
+          <div class="tire-wear-bar"><div id="hud-tire-wear-fill" class="tire-wear-fill"></div></div>
+          <span id="hud-tire-temp" class="tire-temp" title="Temperatura Superficie / Carcassa">92°C</span>
+        </div>
+        <div class="fuel-meta-row">
+          <span>⛽ <strong id="hud-fuel">8.5 kg</strong></span>
+          <span>🌡️ <span id="ui-track-temp-lbl">PISTA</span> <strong id="hud-track-temp">34°C</strong></span>
+          <span id="hud-penalty" class="pen-tag hidden">+3s PEN</span>
+        </div>
+        <div id="hud-wing-warn" class="wing-warn hidden">⚠ DANNO AERO — BOX [P]</div>
+      </div>
+
+      <div class="hud-quick-actions">
+        <button id="btn-hud-radio1" class="hud-mini-btn" title="Radio [1]: Stato Gomme &amp; Meteo">📻1</button>
+        <button id="btn-hud-radio2" class="hud-mini-btn" title="Radio [2]: Distacchi &amp; Strategia">📻2</button>
+        <button id="btn-hud-ers" class="hud-mini-btn" title="Modalità ERS (B)">⚡<span id="hud-ers-mode">MED</span></button>
+        <button id="btn-hud-cam" class="hud-mini-btn" title="Camera (C) • Halo (H)">🎥 <span id="hud-cam-mode">CHASE</span></button>
+        <button id="btn-hud-replay" class="hud-mini-btn" title="Instant Replay (V)">⏪</button>
+        <button id="btn-open-wiki-hud" class="hud-mini-btn" title="Wiki &amp; Guida F1 (W)">📖</button>
+        <button id="btn-open-settings-hud" class="hud-mini-btn" title="Impostazioni Pro (O)">⚙️</button>
+        <button id="btn-hud-mute" class="hud-mini-btn" title="Audio (M)">🔊</button>
+        <button id="btn-hud-pause" class="hud-mini-btn" title="Pausa (ESC)">⏸</button>
+      </div>
+    </div>
+
+    <!-- Bottom Center: Proximity Car Radar -->
+    <canvas id="radar-canvas" class="hud-radar hidden" width="136" height="136"></canvas>
+
+    <!-- Bottom Left: Translucent Circular Minimap with Glowing Cyan Route Line -->
+    <div class="hud-minimap-wrap">
+      <div class="minimap-circle-shell">
+        <canvas id="minimap-canvas" width="172" height="172"></canvas>
+      </div>
+      <div class="minimap-header">
+        <span id="minimap-track-name">MONZA</span>
+        <span id="hud-fps" class="fps-tag">60 FPS</span>
+      </div>
+    </div>
+
+    <!-- Bottom Right: Forza Horizon Minimalist Circular Analog/Digital Speedometer + 3-Pedal Telemetry -->
+    <div class="hud-telemetry">
+      <div class="speedo-dial-wrap">
+        <canvas id="speedo-dial-canvas" width="196" height="196"></canvas>
+        <div class="speedo-center-readout">
+          <div id="rpm-leds" class="rpm-leds"></div>
+          <div class="gear-ring"><span id="hud-gear" class="gear-value">N</span></div>
+          <span id="hud-speed" class="speed-value">0</span>
+          <span class="speed-unit">KM/H</span>
+        </div>
+        <div class="pedals-block" title="Telemetria Pedali: Gas (Verde) • Freno (Rosso) • Frizione (Ciano)">
+          <div class="pedal-track"><div id="bar-throttle" class="pedal-fill throttle"></div></div>
+          <div class="pedal-track"><div id="bar-brake" class="pedal-fill brake"></div></div>
+          <div class="pedal-track"><div id="bar-clutch" class="pedal-fill clutch"></div></div>
+        </div>
+      </div>
+
+      <div class="drs-row">
+        <div class="drs-head">
+          <span class="drs-label">ERS</span>
+          <span id="hud-drs-status" class="drs-pill">DRS OFF</span>
+          <span id="hud-drs-pct" class="drs-pct">100%</span>
+        </div>
+        <div class="drs-track"><div id="hud-drs-fill" class="drs-fill"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PAUSE MODAL -->
+  <div id="pause-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h2 id="ui-pause-title">⏸ GARA IN PAUSA</h2>
+      <p id="ui-pause-sub" class="modal-sub">WASD Guida • SHIFT DRS • SPAZIO/B ERS • Q/E Cambio • X Frizione • G Sirena • P Pit-Stop • C Camera • O Impostazioni</p>
+      <div class="modal-actions">
+        <button id="btn-resume" class="btn-primary-launch">RIPRENDI GARA</button>
+        <button id="btn-open-wiki-pause" class="btn-secondary">📖 WIKI &amp; GUIDA MECCANICHE F1</button>
+        <button id="btn-open-settings-pause" class="btn-secondary">⚙️ IMPOSTAZIONI PRO</button>
+        <button id="btn-restart" class="btn-secondary">RIAVVIA SESSIONE</button>
+        <button id="btn-back-menu" class="btn-ghost">TORNA ALLO SHOWROOM</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       INTERACTIVE F1 WIKI & DRIVING ACADEMY MODAL
+       ========================================================= -->
+  <div id="wiki-modal" class="modal-backdrop hidden">
+    <div class="modal-card wiki-modal-card">
+      <div class="wiki-header">
+        <div>
+          <span id="ui-wiki-eyebrow" class="finish-eyebrow">ENCICLOPEDIA INTERATTIVA PER PRINCIPIANTI &amp; PILOTI PRO</span>
+          <h2 id="ui-wiki-title">📖 WIKI &amp; ACCADEMIA FORMULA 1</h2>
+          <p id="ui-wiki-sub" class="wiki-sub-text">Non sai cosa siano Apex, ERS, DRS, Sottosterzo o Marbles? Scopri in modo semplice tutte le meccaniche reali simulate in APEX GP 3D.</p>
+        </div>
+        <div class="wiki-header-actions">
+          <button id="btn-wiki-lang" class="icon-btn lang-btn">🇮🇹 IT</button>
+          <button id="btn-close-wiki-top" class="icon-btn">✕ CHIUDI WIKI</button>
+        </div>
+      </div>
+
+      <div id="wiki-tabs" class="wiki-tabs"></div>
+      <div id="wiki-content-grid" class="wiki-content-grid"></div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MEGA-EXTENSIVE 5-TAB PRO SETTINGS MODAL
+       ========================================================= -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal-card settings-pro-card">
+      <div class="settings-pro-header">
+        <div>
+          <span id="ui-set-eyebrow" class="finish-eyebrow">TELEMETRIA &amp; CONFIGURAZIONE SIMULATORE</span>
+          <h2 id="ui-set-title">⚙️ IMPOSTAZIONI PRO SIMULATORE</h2>
+        </div>
+        <button id="btn-close-settings-top" class="icon-btn">✕ CHIUDI</button>
+      </div>
+
+      <div id="settings-tabs" class="settings-tabs">
+        <button id="ui-set-tab1" class="set-tab active" data-tab="gfx">1. GRAFICA &amp; PBR</button>
+        <button id="ui-set-tab2" class="set-tab" data-tab="cam">2. CAMERA &amp; ABITACOLO</button>
+        <button id="ui-set-tab3" class="set-tab" data-tab="eng">3. INGEGNERIA AUTO</button>
+        <button id="ui-set-tab4" class="set-tab" data-tab="ctrl">4. VOLANTE, PEDALI &amp; CAMBIO</button>
+        <button id="ui-set-tab5" class="set-tab" data-tab="fia">5. AUDIO, AI &amp; FIA</button>
+      </div>
+
+      <!-- TAB 1: GRAPHICS & POST-PROCESSING -->
+      <div class="set-pane active" id="set-pane-gfx">
+        <div class="set-grid">
+          <label class="set-item">
+            <div class="set-label"><span>Preset Qualità Grafica / Graphics Preset</span><strong>PBR</strong></div>
+            <select id="opt-quality" class="mini-select" title="Qualità Grafica">
+              <option value="low">FPS: Basso</option>
+              <option value="medium">Grafica: Medio</option>
+              <option value="high" selected>Grafica: Alto</option>
+              <option value="ultra">Grafica: Ultra</option>
+            </select>
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-res">Scala Risoluzione (Resolution Scale)</span><strong id="lbl-set-res">115%</strong></div>
+            <input type="range" id="set-res" min="50" max="175" step="5" value="115" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-shadows">Qualità Ombre (Shadow Map)</span><strong>PCF Soft</strong></div>
+            <select id="set-shadows" class="mini-select">
+              <option value="off">Disattivate / Off</option>
+              <option value="1024">1024x1024 (Medie)</option>
+              <option value="2048" selected>2048x2048 (Alte)</option>
+              <option value="4096">4096x4096 (Ultra)</option>
+            </select>
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-env">Riflessi PBR &amp; Vernice (Env Map)</span><strong id="lbl-set-env">155%</strong></div>
+            <input type="range" id="set-env" min="40" max="220" step="5" value="155" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-bloom">Bagliore HDR Bloom</span><strong id="lbl-set-bloom">115%</strong></div>
+            <input type="range" id="set-bloom" min="0" max="250" step="5" value="115" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-exp">Esposizione ACES Filmic</span><strong id="lbl-set-exp">106%</strong></div>
+            <input type="range" id="set-exp" min="60" max="160" step="2" value="106" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-vig">Vignettatura Velocità</span><strong id="lbl-set-vig">35%</strong></div>
+            <input type="range" id="set-vig" min="0" max="100" step="5" value="35" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-smaa">Anti-Aliasing SMAA</span></div>
+            <input type="checkbox" id="set-smaa" checked />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-gov">Governor Adattivo 60+ FPS</span></div>
+            <input type="checkbox" id="set-governor" checked />
+          </label>
+        </div>
+      </div>
+
+      <!-- TAB 2: CAMERA & COCKPIT -->
+      <div class="set-pane hidden" id="set-pane-cam">
+        <div class="set-grid">
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-fov">Campo Visivo (FOV Offset)</span><strong id="lbl-set-fov">0°</strong></div>
+            <input type="range" id="set-fov" min="-15" max="20" step="1" value="0" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-speedfov">FOV Dinamico Velocità</span><strong id="lbl-set-speedfov">100%</strong></div>
+            <input type="range" id="set-speedfov" min="0" max="150" step="5" value="100" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-seath">Altezza Sedile (Seat Height)</span><strong id="lbl-set-seath">0 cm</strong></div>
+            <input type="range" id="set-seath" min="-12" max="12" step="1" value="0" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-seatfore">Posizione Sedile Avanti/Indietro</span><strong id="lbl-set-seathe">0 cm</strong></div>
+            <input type="range" id="set-seatfore" min="-15" max="15" step="1" value="0" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-pitch">Inclinazione Visuale (Pitch)</span><strong id="lbl-set-pitch">0°</strong></div>
+            <input type="range" id="set-pitch" min="-8" max="8" step="1" value="0" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-shake">Vibrazione Camera &amp; Cordoli</span><strong id="lbl-set-shake">100%</strong></div>
+            <input type="range" id="set-shake" min="0" max="150" step="5" value="100" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-roll">Rollio Camera in Curva</span><strong id="lbl-set-roll">65%</strong></div>
+            <input type="range" id="set-roll" min="0" max="100" step="5" value="65" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-haloradar">Colonna Halo &amp; Radar Prossimità</span></div>
+            <div class="set-check-row">
+              <label><input type="checkbox" id="set-halo" /> <span id="ui-set-nohalo">Nascondi Halo</span></label>
+              <label><input type="checkbox" id="set-radar" checked /> <span id="ui-set-radar360">Radar 360°</span></label>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <!-- TAB 3: CAR ENGINEERING & SETUP -->
+      <div class="set-pane hidden" id="set-pane-eng">
+        <div class="set-grid">
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-fwing">Ala Anteriore (Front Wing)</span><strong id="lbl-set-fwing">25</strong></div>
+            <input type="range" id="set-fwing" min="1" max="50" step="1" value="25" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-rwing">Ala Posteriore (Rear Wing)</span><strong id="lbl-set-rwing">26</strong></div>
+            <input type="range" id="set-rwing" min="1" max="50" step="1" value="26" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-bbias">Ripartizione Frenata (Brake Bias F)</span><strong id="lbl-set-bbias">57%</strong></div>
+            <input type="range" id="set-bbias" min="50" max="66" step="1" value="57" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-bpress">Pressione Freni (Brake Pressure)</span><strong id="lbl-set-bpress">100%</strong></div>
+            <input type="range" id="set-bpress" min="70" max="110" step="2" value="100" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-diffon">Differenziale in Accelerazione (On-Throttle)</span><strong id="lbl-set-diffon">72%</strong></div>
+            <input type="range" id="set-diffon" min="50" max="100" step="2" value="72" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-diffoff">Differenziale in Rilascio (Off-Throttle)</span><strong id="lbl-set-diffoff">60%</strong></div>
+            <input type="range" id="set-diffoff" min="50" max="100" step="2" value="60" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-susp">Rigidità Sospensioni</span><strong id="lbl-set-susp">10</strong></div>
+            <input type="range" id="set-susp" min="1" max="20" step="1" value="10" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-ridepsi">Altezza Fondo / Pressione Gomme PSI</span><strong id="lbl-set-ride">28 mm / 22.5 PSI</strong></div>
+            <div class="set-dual-range">
+              <input type="range" id="set-ride" min="18" max="42" step="1" value="28" />
+              <input type="range" id="set-psi" min="20" max="26" step="0.5" value="22.5" />
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <!-- TAB 4: SIM-RACING PERIPHERALS (WHEEL, PEDALS, SHIFTER), FFB & ASSISTS -->
+      <div class="set-pane hidden" id="set-pane-ctrl">
+        <div class="set-grid">
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-sens">Sensibilità Sterzo (Volante/Pad)</span><strong id="lbl-set-sens">100%</strong></div>
+            <input type="range" id="set-sens" min="40" max="180" step="5" value="100" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-lin">Linearità Sterzo (Gamma)</span><strong id="lbl-set-lin">1.30</strong></div>
+            <input type="range" id="set-lin" min="100" max="250" step="5" value="130" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-dz">Zona Morta Sterzo (Deadzone)</span><strong id="lbl-set-dz">3%</strong></div>
+            <input type="range" id="set-dz" min="0" max="25" step="1" value="3" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span>Rotazione Volante &amp; Force Feedback</span><strong id="lbl-set-wheel-deg">900° • FFB <span id="lbl-set-ffb">100%</span></strong></div>
+            <div class="set-dual-range">
+              <input type="range" id="set-wheel-deg" min="180" max="1080" step="30" value="900" title="Gradi Rotazione Volante (180° - 1080°)" />
+              <input type="range" id="set-ffb" min="0" max="150" step="5" value="100" title="Intensità Force Feedback" />
+            </div>
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span>Zona Morta Pedali &amp; Linearità Gas/Freno</span><strong id="lbl-set-pedals">DZ 2% • G 1.0 • F 1.2</strong></div>
+            <div class="set-dual-range">
+              <input type="range" id="set-pedal-dz" min="0" max="20" step="1" value="2" title="Zona Morta Pedali (%)" />
+              <input type="range" id="set-throt-lin" min="80" max="220" step="5" value="100" title="Linearità Acceleratore" />
+              <input type="range" id="set-brake-lin" min="80" max="220" step="5" value="120" title="Linearità Freno Load-Cell" />
+            </div>
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span>Tipo Cambio Sim-Racing (Shifter)</span></div>
+            <select id="set-shifter-mode" class="mini-select">
+              <option value="paddles" selected>Palette al Volante (Paddle Shifters)</option>
+              <option value="sequential">Cambio Sequenziale (+/-)</option>
+              <option value="h_pattern">Cambio ad H (1ª–7ª + R / Tastierino)</option>
+            </select>
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span>Inversione Assi Pedaliera / Volante</span></div>
+            <div class="set-check-row">
+              <label><input type="checkbox" id="set-inv-steer" /> Inv. Sterzo</label>
+              <label><input type="checkbox" id="set-inv-throt" /> Inv. Gas</label>
+              <label><input type="checkbox" id="set-inv-brake" /> Inv. Freno</label>
+              <label><input type="checkbox" id="set-inv-clutch" /> Inv. Frizione</label>
+            </div>
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-absgear">Assistenze Guida (ABS, TC, Cambio, Linea)</span></div>
+            <div class="set-check-row">
+              <label><input type="checkbox" id="set-abs-modal" checked /> ABS</label>
+              <label><input type="checkbox" id="set-man-modal" /> <span id="ui-set-mangear">Manuale</span></label>
+              <label><input type="checkbox" id="set-line-modal" checked /> <span id="ui-set-line3d">Linea 3D</span></label>
+              <select id="set-tc-modal" class="mini-select" style="max-width:92px">
+                <option value="off">TC: OFF</option>
+                <option value="med" selected>TC: MED</option>
+                <option value="full">TC: FULL</option>
+              </select>
+              <select id="set-bassist" class="mini-select" style="max-width:96px" title="Brake Assist">
+                <option value="off" selected>Freno: Puro</option>
+                <option value="low">Freno: Low</option>
+                <option value="high">Freno: High</option>
+              </select>
+            </div>
+          </label>
+
+          <!-- Hardware Wheel / Pedals Calibration & Live Telemetry Bar -->
+          <div class="set-item sim-cal-box" style="grid-column: 1 / -1">
+            <div class="set-label">
+              <span>🎯 Calibrazione Periferiche Sim-Racing (Gamepad API &amp; WebHID)</span>
+              <strong id="cal-status-lbl">Tastiera / Controller Attivo</strong>
+            </div>
+            <div class="sim-cal-actions">
+              <button type="button" id="btn-cal-webhid" class="mp-share-btn accent-cyan">🔌 Connetti Volante WebHID</button>
+              <button type="button" id="btn-cal-steer" class="mp-share-btn">🛞 Calibra Sterzo</button>
+              <button type="button" id="btn-cal-throt" class="mp-share-btn">🟢 Calibra Gas</button>
+              <button type="button" id="btn-cal-brake" class="mp-share-btn">🔴 Calibra Freno</button>
+              <button type="button" id="btn-cal-clutch" class="mp-share-btn">🔵 Calibra Frizione</button>
+            </div>
+            <div class="sim-cal-bars">
+              <div class="sim-bar-item"><span>STERZO</span><div class="sim-bar-track"><div id="cal-bar-steer" class="sim-bar-fill steer"></div></div></div>
+              <div class="sim-bar-item"><span>GAS</span><div class="sim-bar-track"><div id="cal-bar-throt" class="sim-bar-fill throt"></div></div></div>
+              <div class="sim-bar-item"><span>FRENO</span><div class="sim-bar-track"><div id="cal-bar-brake" class="sim-bar-fill brake"></div></div></div>
+              <div class="sim-bar-item"><span>FRIZIONE</span><div class="sim-bar-track"><div id="cal-bar-clutch" class="sim-bar-fill clutch"></div></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 5: AUDIO, AI & FIA RULES -->
+      <div class="set-pane hidden" id="set-pane-fia">
+        <div class="set-grid">
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-vol">Volume Principale (Master)</span><strong id="lbl-set-vol">85%</strong></div>
+            <input type="range" id="set-vol" min="0" max="100" step="5" value="85" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-ailevel">Livello AI Avversari (1–110)</span><strong id="lbl-set-ailevel">84 / 110</strong></div>
+            <input type="range" id="set-ailevel" min="1" max="110" step="1" value="84" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-aiagg">Aggressività AI nei Duelli</span><strong id="lbl-set-aiagg">100%</strong></div>
+            <input type="range" id="set-aiagg" min="30" max="150" step="5" value="100" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-dmg">Moltiplicatore Danni Aerodinamici</span><strong id="lbl-set-dmg">100%</strong></div>
+            <input type="range" id="set-dmg" min="0" max="200" step="10" value="100" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-wear">Moltiplicatore Usura Gomme</span><strong id="lbl-set-wear">100%</strong></div>
+            <input type="range" id="set-wear" min="0" max="300" step="25" value="100" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-fuel">Consumo Carburante (Fuel Burn)</span><strong id="lbl-set-fuel">100%</strong></div>
+            <input type="range" id="set-fuel" min="0" max="200" step="25" value="100" />
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-limits">Severità Limiti Pista FIA</span></div>
+            <select id="set-limits" class="mini-select">
+              <option value="off">Disattivati / Off</option>
+              <option value="standard" selected>Standard FIA (3 avvisi = +3s)</option>
+              <option value="strict">Severo Campionato (Strict)</option>
+            </select>
+          </label>
+          <label class="set-item">
+            <div class="set-label"><span id="ui-set-tod">Velocità Ciclo Giorno/Notte</span><strong id="lbl-set-tod">3x</strong></div>
+            <input type="range" id="set-tod" min="0" max="15" step="1" value="3" />
+          </label>
+        </div>
+      </div>
+
+      <div class="settings-pro-footer">
+        <button id="btn-reset-settings" class="btn-secondary">↺ RIPRISTINA PREDEFINITI</button>
+        <button id="btn-close-settings" class="btn-primary-launch">✓ APPLICA E CHIUDI</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FINISH / PODIUM / TELEMETRY ANALYZER MODAL -->
+  <div id="finish-modal" class="modal-backdrop hidden">
+    <div class="modal-card finish-card">
+      <div id="finish-eyebrow" class="finish-eyebrow">BANDIERA A SCACCHI</div>
+      <h2 id="finish-title">1° POSTO — VITTORIA!</h2>
+      <p id="finish-subtitle" class="modal-sub">Autodromo Nazionale Monza</p>
+      <div id="finish-standings" class="finish-standings"></div>
+
+      <!-- Post-Race Telemetry Trace Graph (Speed, Throttle, Brake across Best Lap!) -->
+      <div class="telemetry-graph-box">
+        <div class="tel-graph-head">
+          <span id="ui-tel-head">📈 TELEMETRIA GIRO VELOCE (VELOCITÀ / GAS / FRENO)</span>
+          <button id="btn-export-json" class="tel-export-btn">⬇ JSON</button>
+        </div>
+        <canvas id="telemetry-trace-canvas" width="460" height="90"></canvas>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-finish-next" class="btn-primary-launch hidden">PROSSIMA SESSIONE ▶</button>
+        <button id="btn-finish-replay" class="btn-primary-launch">CORRI DI NUOVO</button>
+        <button id="btn-finish-menu" class="btn-secondary">TORNA ALLO SHOWROOM</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
