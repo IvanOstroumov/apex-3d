@@ -1561,35 +1561,48 @@ export function buildF1Car(
 
     const cabinGlassMat = ghostMat || (usePhysicalClearcoat
       ? new THREE.MeshPhysicalMaterial({
-          color: '#08101c',
-          metalness: 0.16,
-          roughness: 0.03,
+          color: '#040912',
+          metalness: 0.24,
+          roughness: 0.025,
           clearcoat: 1.0,
           clearcoatRoughness: 0.02,
           transparent: true,
-          opacity: 0.44,
-          envMap: envMap || undefined,
-          envMapIntensity: 1.75
+          opacity: 0.78,
+          envMap: envMap!,
+          envMapIntensity: 2.25
         })
       : usePbrReflect
       ? new THREE.MeshStandardMaterial({
-          color: '#08101c',
-          metalness: 0.82,
-          roughness: 0.06,
+          color: '#050b16',
+          metalness: 0.86,
+          roughness: 0.05,
           transparent: true,
-          opacity: 0.52,
-          envMap: envMap || undefined,
-          envMapIntensity: 1.55
+          opacity: 0.80,
+          envMap: envMap!,
+          envMapIntensity: 1.95
         })
       : new THREE.MeshPhongMaterial({
-          color: '#0c182c',
-          specular: '#c8e4ff',
-          shininess: 150,
+          color: '#0a1322',
+          specular: '#d6ecff',
+          shininess: 165,
           transparent: quality !== 'low',
-          opacity: quality !== 'low' ? 0.72 : 1.0
+          opacity: quality !== 'low' ? 0.82 : 1.0
         }));
-    const headlightMat = ghostMat || new THREE.MeshBasicMaterial({
-      color: '#f0f9ff',
+    const scChromeMat = ghostMat || (usePbrReflect
+      ? new THREE.MeshStandardMaterial({
+          color: '#dde4ee',
+          metalness: 0.96,
+          roughness: 0.09,
+          envMap: envMap!,
+          envMapIntensity: 1.9
+        })
+      : shared.titaniumExhaustMat);
+    const scInteriorMat = ghostMat || new THREE.MeshLambertMaterial({ color: '#141720' });
+    const headlightMat = ghostMat || new THREE.MeshStandardMaterial({
+      color: '#e8f6ff',
+      emissive: '#cceeff',
+      emissiveIntensity: 2.2,
+      roughness: 0.08,
       toneMapped: false
     });
 
@@ -1604,7 +1617,8 @@ export function buildF1Car(
         SC_Body_Paint: solidPaintMat,
         SC_Cabin_Glass: cabinGlassMat,
         SC_Carbon: ghostMat || shared.carbonMat,
-        SC_Chrome: ghostMat || shared.titaniumExhaustMat,
+        SC_Chrome: scChromeMat,
+        SC_Interior: scInteriorMat,
         SC_Headlight: headlightMat,
         SC_Taillight: rainLightMat,
         SC_Grille: ghostMat || shared.darkMat,
@@ -1942,12 +1956,23 @@ export function buildF1Car(
   const sidewallMat = new THREE.MeshLambertMaterial({
     map: tireSideTex
   });
-  const brakeDiscMat = new THREE.MeshLambertMaterial({
-    color: '#565d6a',
-    emissive: '#ff3b00',
-    emissiveIntensity: 0.0,
-    toneMapped: false
-  });
+  const brakeDiscMat: THREE.MeshLambertMaterial | THREE.MeshStandardMaterial = usePbrReflect
+    ? new THREE.MeshStandardMaterial({
+        color: '#6b7280',
+        metalness: 0.86,
+        roughness: 0.28,
+        envMap: envMap!,
+        envMapIntensity: 1.35,
+        emissive: '#ff3b00',
+        emissiveIntensity: 0.0,
+        toneMapped: false
+      })
+    : new THREE.MeshLambertMaterial({
+        color: '#565d6a',
+        emissive: '#ff3b00',
+        emissiveIntensity: 0.0,
+        toneMapped: false
+      });
   const wheelBlurMat = new THREE.MeshBasicMaterial({
     map: getWheelSpinBlurTexture(),
     transparent: true,
@@ -1956,12 +1981,23 @@ export function buildF1Car(
     side: THREE.DoubleSide
   });
 
-  const customRimMat = (!isGhost && (customRimColor || team.rimAccent))
-    ? new THREE.MeshPhongMaterial({
-        color: customRimColor || team.rimAccent || team.rimColor || '#9aa3b2',
-        specular: '#eef5ff',
-        shininess: 88
-      })
+  const rimColorVal = customRimColor || team.rimAccent || team.rimColor || '#aeb7c4';
+  const customRimMat = !isGhost
+    ? (usePbrReflect
+        ? new THREE.MeshStandardMaterial({
+            color: rimColorVal,
+            metalness: 0.90,
+            roughness: 0.16,
+            envMap: envMap!,
+            envMapIntensity: 1.85
+          })
+        : (customRimColor || team.rimAccent)
+          ? new THREE.MeshPhongMaterial({
+              color: rimColorVal,
+              specular: '#eef5ff',
+              shininess: 96
+            })
+          : null)
     : null;
 
   const frontWheelPivots: THREE.Group[] = [];

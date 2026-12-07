@@ -1141,26 +1141,28 @@ export class HorizonUIController {
         ? `CPU FALLBACK: ${this.gpuInfo.name}`
         : `GPU ATTIVA: ${this.gpuInfo.name}`;
       const fxDesc = this.gpuInfo.isSoftware
-        ? 'Safe Fast Path (Attiva Accelerazione Hardware in Chrome per MSAA 4x + HDR Bloom!)'
-        : qCfg.postProcessing
-          ? 'WebGL2 MSAA 4x + 16-bit HDR Bloom + ACES Filmic'
-          : 'Hardware MSAA Direct Fast';
+        ? 'Safe Fast Path (Attiva Accelerazione Hardware in Chrome per FH6 Ultra 60+ FPS!)'
+        : s.quality === 'ultra'
+          ? 'WebGL2 MSAA 2x + Linear HDR Bloom + ACES Filmic + Sun God-Rays'
+          : qCfg.postProcessing
+            ? 'WebGL2 MSAA 2x + Fast HDR Bloom + ForzaTech Grading'
+            : 'Direct Swapchain Fast Path';
 
       rightHtml = `
         <div class="fh4-set-banner">
           <div>
             <strong>PRESET ATTIVO: ${qCfg.label.toUpperCase()}</strong>
-            <div class="fh4-muted">DPR max ${this.gpuInfo.isSoftware ? '0.80x (CPU)' : `${qCfg.maxDpr}x`} · Ombre ${!this.gpuInfo.isSoftware && qCfg.shadows ? qCfg.shadowMapSize + 'px PCFSoft' : 'OFF'} · ${fxDesc}</div>
+            <div class="fh4-muted">DPR max ${this.gpuInfo.isSoftware ? '0.80x (CPU)' : `${qCfg.maxDpr}x`} · Ombre ${!this.gpuInfo.isSoftware && qCfg.shadows ? qCfg.shadowMapSize + 'px PCF' : 'OFF'} · ${fxDesc}</div>
             <div class="fh4-gpu-chip-row">
               <span class="fh4-gpu-pill ${this.gpuInfo.isSoftware ? 'warn' : ''}">${gpuLabel}</span>
               <span class="fh4-menu-fps-pill" id="fh4-set-live-fps">${this.liveFpsText}</span>
             </div>
           </div>
-          <span class="fh4-fps-badge">${this.gpuInfo.isSoftware ? 'MODALITÀ CPU SAFE' : s.quality === 'low' ? 'MAX FPS' : s.quality === 'ultra' ? 'RTX ULTRA' : '120+ FPS'}</span>
+          <span class="fh4-fps-badge">${this.gpuInfo.isSoftware ? 'MODALITÀ CPU SAFE' : s.quality === 'low' ? 'MAX FPS' : s.quality === 'ultra' ? 'FH6 ULTRA' : '90+ FPS'}</span>
         </div>
 
         <div class="fh4-set-row">
-          <div><strong>Qualità Grafica</strong><div class="fh4-muted">High &amp; Ultra con MSAA 4x nativo, riflessi PBR HDRI, erba 3D e Bloom cinematografico</div></div>
+          <div><strong>Qualità Grafica</strong><div class="fh4-muted">Ultra FH6: Linear HDR Bloom, Sun God-Rays, pozzanghere speculari, erba &amp; felci 3D, MSAA 2x (60+ FPS RTX)</div></div>
           <div class="fh4-seg-group">
             ${(['low', 'medium', 'high', 'ultra'] as QualityPreset[]).map((q) => `
               <button class="fh4-seg-btn ${s.quality === q ? 'active' : ''}" data-set="quality" data-val="${q}">${q.toUpperCase()}</button>

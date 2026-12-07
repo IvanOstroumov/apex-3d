@@ -379,7 +379,8 @@ export class HorizonWorldNetwork {
       const descFade = t > 0.65 ? Math.cos(((t - 0.65) / 0.35) * Math.PI * 0.5) : 1.0;
       const baseH = getBaseTerrainHeight(ax, az);
       const targetY = Math.max(3.0, Math.min(136, 3.0 + climbBell * descFade * 126 + (baseH - 40) * 0.12));
-      return [ax, idx === 0 || idx === alpineRaw.length - 1 ? 2.5 : targetY, az];
+      const yVal = idx === 0 ? 4.0 : idx === alpineRaw.length - 1 ? 2.05 : targetY;
+      return [ax, yVal, az];
     });
     this.paths.push({
       id: 'alpine_pass',
@@ -1192,38 +1193,48 @@ export class HorizonWorldNetwork {
     return h;
   }
 
+  private _queryScratch: OpenWorldSurfaceInfo = {
+    surfaceY: 0,
+    normalX: 0,
+    normalY: 1,
+    normalZ: 0,
+    surfaceType: 'asphalt',
+    onRoad: true,
+    inTunnel: false,
+    isRamp: false,
+    rampSlope: 0,
+    biome: 'festival',
+    roadId: undefined,
+    nearestRoadDist: 0,
+    worldBoundClamped: false,
+    wallNormalX: 0,
+    wallNormalZ: 0,
+    wallPenetration: 0
+  };
+
   /**
-   * High-frequency 240Hz Open-World surface & boundary query used by stepOpenWorldCarPhysics.
+   * Zero-allocation high-frequency Open-World surface & boundary query used by stepOpenWorldCarPhysics.
    */
   public queryWorld(x: number, z: number, _y: number, season: SeasonType, weatherWet = false): OpenWorldSurfaceInfo {
-    const h = this.getGroundHeight(x, z, season);
-    const eps = 1.1;
-    const hx = this.getGroundHeight(x + eps, z, season);
-    const hz = this.getGroundHeight(x, z + eps, season);
-    const nxRaw = h - hx;
-    const nyRaw = eps;
-    const nzRaw = h - hz;
-    const nLen = Math.hypot(nxRaw, nyRaw, nzRaw) || 1;
-
     const nr = this.findNearestRoad(x, z);
     const onRoad = Boolean(nr.seg && nr.dist <= nr.seg.halfWidth + 0.6);
-    const biome = getBiomeAt(x, z);
 
-    let surfaceType: SurfaceType = 'grass';
+    // Fast path: reuse already-resolved nearest road for center height h
+    let h = getBaseTerrainHeight(x, z);
     const dLake = Math.hypot(x - LAKE_CENTER_X, z - LAKE_CENTER_Z);
-    if (dLake < LAKE_RADIUS - 8 && !onRoad) {
-      surfaceType = season === 'winter' ? 'ice' : 'wet';
-    } else if (onRoad && nr.seg) {
-      if (nr.seg.surface === 'dirt') {
-        surfaceType = season === 'winter' ? 'snow' : 'dirt';
-      } else {
-        surfaceType = weatherWet || season === 'spring' ? 'wet' : 'asphalt';
+    if (dLake < LAKE_RADIUS) {
+      h = Math.max(h, season === 'winter' ? 0.25 : -0.55);
+    }
+    if (nr.seg) {
+      const hw = nr.seg.halfWidth;
+      if (nr.dist <= hw) h = nr.roadY;
+      else if (nr.dist < hw + 18) {
+        const blend = smoothstep(hw, hw + 18, nr.dist);
+        h = nr.roadY * (1 - blend) + h * blend;
       }
-    } else {
-      surfaceType = season === 'winter' ? 'snow' : biome === 'lake_rally' ? 'dirt' : 'grass';
     }
 
-    // Check Jump Ramps
+    // Check Jump Ramps (single pass for both height and slope!)
     let isRamp = false;
     let rampSlope = 0;
     for (let i = 0; i < this.ramps.length; i++) {
@@ -1236,11 +1247,38 @@ export class HorizonWorldNetwork {
       const localZ = dx * sinY + dz * cosY;
       const localX = dx * (-cosY) + dz * sinY;
       if (Math.abs(localX) <= r.width * 0.52 && localZ >= -r.length * 0.5 && localZ <= r.length * 0.55) {
+        const u = Math.max(0, Math.min(1, (localZ + r.length * 0.5) / r.length));
+        const rampY = r.baseY + Math.pow(u, 1.35) * r.height;
+        if (rampY > h) h = rampY;
         isRamp = true;
         rampSlope = (r.height / r.length) * 1.45;
-        surfaceType = 'asphalt';
         break;
       }
+    }
+
+    const eps = 1.1;
+    const hx = this.getGroundHeight(x + eps, z, season);
+    const hz = this.getGroundHeight(x, z + eps, season);
+    const nxRaw = h - hx;
+    const nyRaw = eps;
+    const nzRaw = h - hz;
+    const nLen = Math.hypot(nxRaw, nyRaw, nzRaw) || 1;
+
+    const biome = getBiomeAt(x, z);
+
+    let surfaceType: SurfaceType = 'grass';
+    if (isRamp) {
+      surfaceType = 'asphalt';
+    } else if (dLake < LAKE_RADIUS - 8 && !onRoad) {
+      surfaceType = season === 'winter' ? 'ice' : 'wet';
+    } else if (onRoad && nr.seg) {
+      if (nr.seg.surface === 'dirt') {
+        surfaceType = season === 'winter' ? 'snow' : 'dirt';
+      } else {
+        surfaceType = weatherWet || season === 'spring' ? 'wet' : 'asphalt';
+      }
+    } else {
+      surfaceType = season === 'winter' ? 'snow' : biome === 'lake_rally' ? 'dirt' : 'grass';
     }
 
     // Soft world-border reflection at +-WORLD_HALF_SIZE
@@ -1262,23 +1300,23 @@ export class HorizonWorldNetwork {
       wallNormalZ = 1;
     }
 
-    return {
-      surfaceY: h,
-      normalX: nxRaw / nLen,
-      normalY: nyRaw / nLen,
-      normalZ: nzRaw / nLen,
-      surfaceType,
-      onRoad,
-      inTunnel: Boolean(onRoad && nr.seg?.isTunnel),
-      isRamp,
-      rampSlope,
-      biome,
-      roadId: nr.seg?.roadId,
-      nearestRoadDist: nr.dist,
-      worldBoundClamped: wallPenetration > 0,
-      wallNormalX,
-      wallNormalZ,
-      wallPenetration
-    };
+    const out = this._queryScratch;
+    out.surfaceY = h;
+    out.normalX = nxRaw / nLen;
+    out.normalY = nyRaw / nLen;
+    out.normalZ = nzRaw / nLen;
+    out.surfaceType = surfaceType;
+    out.onRoad = onRoad;
+    out.inTunnel = Boolean(onRoad && nr.seg?.isTunnel);
+    out.isRamp = isRamp;
+    out.rampSlope = rampSlope;
+    out.biome = biome;
+    out.roadId = nr.seg?.roadId;
+    out.nearestRoadDist = nr.dist;
+    out.worldBoundClamped = wallPenetration > 0;
+    out.wallNormalX = wallNormalX;
+    out.wallNormalZ = wallNormalZ;
+    out.wallPenetration = wallPenetration;
+    return out;
   }
 }

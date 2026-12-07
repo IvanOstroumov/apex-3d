@@ -1,12 +1,14 @@
 /**
- * APEX HORIZON 2.2 — Next-Gen ForzaVista / GT7 Open-Air Festival Terrace Showroom
- * - Real 2K Poly Haven Photographed HDRI Sky Dome (volumetric sunset clouds, dynamic by season)
- * - Photogrammetry-scanned PBR Wet-Slate Asphalt Plaza Floor (no black void!)
- * - Sculpted Brushed-Aluminum & Satin-Carbon Turntable with recessed neon LED halo & overhead studio softbox strips
- * - Real Multi-Branch 3D Seasonal Trees & Sculpted Rocky Boulders framing the terrace (zero blocking pillars!)
- * - Hardware-Aware Rendering: Full PBR + HDRI IBL + 2048px Soft Shadows on RTX/GPU, fast fallback on CPU SwiftShader
+ * APEX HORIZON v2.3 — FH6 / GT7 Sunset Festival Overlook Pavilion Showroom
+ * - Real 2K Poly Haven Photographed Linear HDR Sky Dome (volumetric sunset clouds, dynamic by season)
+ * - Real-Time Planar Mirror Reflector Floor beneath a Rain-Slicked Photogrammetry Slate-Asphalt Overlay
+ *   (reflects the hero car, Laserlights, LED turntable halo & golden sunset sky LIVE!)
+ * - Sculpted Brushed-Titanium & Satin-Carbon Turntable with HDR-blooming recessed LED ring
+ * - Distant Multi-Branch 3D Golden Autumn Trees & sleek architectural glass terrace curb
+ * - Hardware-Aware Rendering: Full Planar Mirror + HDRI IBL + 2048px Shadows on GPU, 1-pass fast fallback on CPU
  */
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { QualityPreset, SeasonType, TeamConfig } from '../core/types';
 import { buildF1Car, type BuildCarOptions, type F1CarVisual } from './carBuilder';
@@ -46,12 +48,14 @@ export class ShowroomStage {
   private isSoftwareRenderer: boolean;
 
   public group = new THREE.Group();
+  public sunDir = new THREE.Vector3(-0.62, 0.20, -0.75).normalize();
   private turntable = new THREE.Group();
   private currentCarVis: F1CarVisual | null = null;
   private ledRingMat!: THREE.MeshBasicMaterial;
   private sunKey!: THREE.DirectionalLight;
   private rimLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
+  private reflectorMesh: Reflector | null = null;
   private floorMesh!: THREE.Mesh;
   private floorMat!: THREE.MeshStandardMaterial | THREE.MeshPhongMaterial;
   private platformMesh!: THREE.Mesh;
@@ -103,8 +107,16 @@ export class ShowroomStage {
     scene.add(this.group);
   }
 
-  setReflectorEnabled(_enabled: boolean): void {
-    // PBR IBL glossy terrace floor handles real HDR reflections cleanly in 1 pass
+  setReflectorEnabled(enabled: boolean): void {
+    const showRefl = enabled && !this.isSoftwareRenderer && (this.activeQuality === 'high' || this.activeQuality === 'ultra');
+    if (this.reflectorMesh) {
+      this.reflectorMesh.visible = showRefl;
+    }
+    if (this.floorMat) {
+      this.floorMat.transparent = showRefl;
+      this.floorMat.opacity = showRefl ? 0.78 : 1.0;
+      this.floorMat.needsUpdate = true;
+    }
   }
 
   applyQuality(quality: QualityPreset): void {
@@ -112,7 +124,7 @@ export class ShowroomStage {
     const allowShadows = quality !== 'low' && !this.isSoftwareRenderer;
     if (this.sunKey) {
       this.sunKey.castShadow = allowShadows;
-      const sz = quality === 'medium' ? 1024 : 2048;
+      const sz = quality === 'ultra' ? 2048 : 1024;
       if (this.sunKey.shadow.mapSize.x !== sz) {
         this.sunKey.shadow.mapSize.set(sz, sz);
         this.sunKey.shadow.map?.dispose();
@@ -121,6 +133,7 @@ export class ShowroomStage {
     }
     if (this.floorMesh) this.floorMesh.receiveShadow = allowShadows;
     if (this.platformMesh) this.platformMesh.receiveShadow = allowShadows;
+    this.setReflectorEnabled(quality === 'high' || quality === 'ultra');
   }
 
   /**
@@ -135,14 +148,14 @@ export class ShowroomStage {
     if (pbrAsphalt) {
       const aMap = pbrAsphalt.albedo.clone();
       aMap.needsUpdate = true;
-      aMap.repeat.set(22, 22);
+      aMap.repeat.set(24, 24);
       const nMap = pbrAsphalt.normal.clone();
       nMap.needsUpdate = true;
-      nMap.repeat.set(22, 22);
+      nMap.repeat.set(24, 24);
       this.floorMat.map = aMap;
       this.floorMat.normalMap = nMap;
       if (this.floorMat instanceof THREE.MeshStandardMaterial) {
-        this.floorMat.normalScale.set(0.45, 0.45);
+        this.floorMat.normalScale.set(0.65, 0.65);
       }
       this.floorMat.needsUpdate = true;
     }
@@ -154,32 +167,31 @@ export class ShowroomStage {
 
     if (!this.sceneryBuilt) {
       this.sceneryBuilt = true;
-      // Add Real Multi-Branch 3D Seasonal Trees framing left & right edges of the Festival Terrace (2 InstancedMeshes!)
+      // Add Real Multi-Branch 3D Seasonal Trees framing the scenic overlook at tasteful GT7 distance (radius 30-56m!)
       const trunkGeo = buildBranchedTrunkGeo();
       const canopyGeo = buildDeciduousCardCanopyGeo();
       const trunkMat = new THREE.MeshLambertMaterial({
         map: pbrBark?.albedo ?? null,
-        color: '#6b5340'
+        color: '#7d624c'
       });
       this.treeCanopyMat = new THREE.MeshLambertMaterial({
         map: getDeciduousLeafAlphaTexture(),
-        alphaTest: 0.42,
+        alphaTest: 0.40,
         side: THREE.DoubleSide,
-        color: '#d97626'
+        color: '#ffa840'
       });
 
-      // Carefully placed around scenic (-X, -Z) overlook arc & flanks (rich golden framing behind car!)
       const treeSpots: Array<[number, number, number]> = [
-        [-13, -18, 1.15], [-21, -15, 1.35], [ -8, -24, 1.25], [-19, -27, 1.42],
-        [-27, -21, 1.48], [ -2, -29, 1.20], [-29,  -8, 1.25], [-34, -28, 1.55],
-        [  8, -25, 1.20], [ 16, -21, 1.30], [ 24, -14, 1.35], [ 14, -34, 1.40],
-        [-12, -38, 1.45], [-26,  10, 1.15], [ 28,   4, 1.20], [  2, -40, 1.38]
+        [-28, -32, 1.35], [-38, -26, 1.50], [-18, -42, 1.40], [-32, -46, 1.62],
+        [-46, -34, 1.65], [ -6, -48, 1.35], [-44, -14, 1.45], [-52, -44, 1.75],
+        [ 14, -44, 1.35], [ 28, -36, 1.45], [ 38, -24, 1.50], [ 24, -52, 1.55],
+        [-22, -56, 1.60], [-42,  14, 1.30], [ 44,   8, 1.35], [  4, -56, 1.50]
       ];
       const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeSpots.length);
       const canopyInst = new THREE.InstancedMesh(canopyGeo, this.treeCanopyMat, treeSpots.length);
       const dummy = new THREE.Object3D();
       treeSpots.forEach(([tx, tz, sc], idx) => {
-        dummy.position.set(tx, -0.35, tz);
+        dummy.position.set(tx, -0.45, tz);
         dummy.rotation.set(0, idx * 1.37, 0);
         dummy.scale.setScalar(sc);
         dummy.updateMatrix();
@@ -190,20 +202,20 @@ export class ShowroomStage {
       canopyInst.instanceMatrix.needsUpdate = true;
       this.group.add(trunkInst, canopyInst);
 
-      // Low-profile scenic accent boulders framing the outer terrace flanks (never blocking the sunset sky!)
+      // Low-profile scenic accent boulders framing the outer terrace flanks
       if (fh6Assets.cliffBoulderA) {
         const rockMat = new THREE.MeshLambertMaterial({
           map: pbrRock?.albedo ?? null,
           color: '#888078'
         });
         const rockSpots: Array<[number, number, number]> = [
-          [-26, -18, 0.38], [-34, -26, 0.48], [22, -26, 0.42], [32, -16, 0.50], [-18, -36, 0.44]
+          [-34, -26, 0.42], [-46, -34, 0.52], [30, -36, 0.46], [42, -22, 0.52], [-24, -48, 0.48]
         ];
         const rockInst = new THREE.InstancedMesh(fh6Assets.cliffBoulderA, rockMat, rockSpots.length);
         rockSpots.forEach(([rx, rz, rs], idx) => {
-          dummy.position.set(rx, -0.35, rz);
+          dummy.position.set(rx, -0.42, rz);
           dummy.rotation.set(0, idx * 2.1, 0);
-          dummy.scale.set(rs, rs * 0.52, rs);
+          dummy.scale.set(rs, rs * 0.50, rs);
           dummy.updateMatrix();
           rockInst.setMatrixAt(idx, dummy.matrix);
         });
@@ -233,10 +245,10 @@ export class ShowroomStage {
       top: string; hor: string; sun: string; fog: string;
       hemiSky: string; hemiGround: string; foliage: string; hdrKey: 'monza' | 'alpine' | 'desert';
     }> = {
-      spring: { top: '#246ec2', hor: '#e6decb', sun: '#fff1cc', fog: '#c6d6e6', hemiSky: '#dff0ff', hemiGround: '#4a5462', foliage: '#6cb84c', hdrKey: 'monza' },
-      summer: { top: '#185ec8', hor: '#f2dab2', sun: '#ffe3a8', fog: '#d4cab6', hemiSky: '#eaf2ff', hemiGround: '#54565e', foliage: '#458a38', hdrKey: 'monza' },
-      autumn: { top: '#234078', hor: '#eda978', sun: '#ffc278', fog: '#cfa286', hemiSky: '#ffe3c4', hemiGround: '#4d484c', foliage: '#dc6e22', hdrKey: 'monza' },
-      winter: { top: '#2c4c7a', hor: '#d2e2f2', sun: '#eef6ff', fog: '#c2d2e4', hemiSky: '#dcecff', hemiGround: '#5d6b7d', foliage: '#9ab0c4', hdrKey: 'alpine' }
+      spring: { top: '#246ec2', hor: '#e6decb', sun: '#fff1cc', fog: '#c6d6e6', hemiSky: '#dff0ff', hemiGround: '#4a5462', foliage: '#8ce066', hdrKey: 'monza' },
+      summer: { top: '#185ec8', hor: '#f2dab2', sun: '#ffe3a8', fog: '#d4cab6', hemiSky: '#eaf2ff', hemiGround: '#54565e', foliage: '#6ec454', hdrKey: 'monza' },
+      autumn: { top: '#1e3c78', hor: '#f2a46c', sun: '#ffc478', fog: '#d29c7c', hemiSky: '#ffe3c4', hemiGround: '#4a4650', foliage: '#ffa840', hdrKey: 'monza' },
+      winter: { top: '#2c4c7a', hor: '#d2e2f2', sun: '#eef6ff', fog: '#c2d2e4', hemiSky: '#dcecff', hemiGround: '#5d6b7d', foliage: '#b4cce0', hdrKey: 'alpine' }
     };
     const pal = palettes[season] || palettes.autumn;
     this.skyMat.uniforms.uTop.value.set(pal.top);
@@ -258,22 +270,23 @@ export class ShowroomStage {
     }
     if (this.group.visible) {
       this.scene.background = new THREE.Color(pal.fog);
-      this.scene.fog = new THREE.FogExp2(pal.fog, 0.0052);
+      this.scene.fog = new THREE.FogExp2(pal.fog, 0.0046);
     }
   }
 
   private _buildStage(): void {
     const carbonTex = getCarbonTexture();
 
-    // 1. Real 2K Poly Haven Photographed HDRI Sky Dome (volumetric sunset clouds!)
+    // 1. Real 2K Poly Haven Photographed Linear HDR Sunset Sky Dome (matches FH6 Monza & Open World!)
     this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
+      toneMapped: true,
       uniforms: {
-        uTop: { value: new THREE.Color('#234078') },
-        uHor: { value: new THREE.Color('#eda978') },
-        uSun: { value: new THREE.Color('#ffc278') },
-        uSunDir: { value: new THREE.Vector3(-0.62, 0.22, -0.75).normalize() },
+        uTop: { value: new THREE.Color('#1e3c78') },
+        uHor: { value: new THREE.Color('#f2a46c') },
+        uSun: { value: new THREE.Color('#ffc478') },
+        uSunDir: { value: this.sunDir },
         uHdrSky: { value: null },
         uHasHdr: { value: 0.0 }
       },
@@ -298,29 +311,29 @@ export class ShowroomStage {
         void main() {
           vec3 d = normalize(vDir);
           float h = clamp(d.y, 0.0, 1.0);
-          vec3 gradCol = mix(uHor, uTop, pow(h, 0.55));
+          vec3 gradCol = mix(uHor, uTop, pow(h, 0.54));
           vec3 col = gradCol;
           if (uHasHdr > 0.5) {
             float u = atan(d.z, d.x) * INV_2PI + 0.5;
             float v = asin(clamp(d.y, -0.999, 0.999)) * INV_PI + 0.5;
-            vec3 hdr = texture2D(uHdrSky, vec2(fract(u), clamp(v, 0.02, 0.98))).rgb;
-            hdr = hdr / (hdr + vec3(1.12));
-            hdr = pow(max(hdr, vec3(0.0)), vec3(1.0 / 2.05));
-            col = mix(gradCol, mix(hdr, gradCol * 1.12, 0.18), smoothstep(-0.02, 0.22, d.y) * 0.90);
+            vec3 hdr = clamp(texture2D(uHdrSky, vec2(fract(u), clamp(v, 0.02, 0.98))).rgb * 0.92, vec3(0.0), vec3(6.8));
+            col = mix(gradCol, hdr, smoothstep(-0.02, 0.14, d.y) * 0.92);
           }
           float sDot = max(0.0, dot(d, uSunDir));
-          col += uSun * (pow(sDot, 16.0) * 0.38 + smoothstep(0.995, 0.999, sDot) * 1.5);
+          col += uSun * (pow(sDot, 12.0) * 0.42 + smoothstep(0.996, 0.9993, sDot) * 2.4);
           if (d.y < 0.0) {
-            col = mix(uHor * 0.78, vec3(0.18, 0.21, 0.27), clamp(-d.y * 4.5, 0.0, 1.0));
+            col = mix(uHor * 0.62, vec3(0.10, 0.12, 0.17), clamp(-d.y * 4.5, 0.0, 1.0));
           }
           gl_FragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
         }
       `
     });
     this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(240, 28, 16), this.skyMat);
     this.group.add(this.skyMesh);
 
-    // Graceful Low-Profile Alpine Horizon Ridge (lets 2K Poly Haven sunset sky & golden trees shine cleanly above!)
+    // Graceful Low-Profile Alpine Horizon Ridge framing the far valley
     const ridgeGeo = new THREE.CylinderGeometry(175, 198, 22, 64, 3, true);
     const rPos = ridgeGeo.attributes.position;
     for (let i = 0; i < rPos.count; i++) {
@@ -338,19 +351,19 @@ export class ShowroomStage {
 
     // Distant Illuminated Festival Ferris Wheel framing the left horizon overlook
     const ferris = new THREE.Group();
-    ferris.position.set(-44, 11.5, -52);
+    ferris.position.set(-54, 13.0, -64);
     ferris.rotation.y = 0.45;
     const wheelRim = new THREE.Mesh(
-      new THREE.TorusGeometry(11.5, 0.28, 8, 32),
+      new THREE.TorusGeometry(12.5, 0.28, 8, 32),
       new THREE.MeshBasicMaterial({ color: '#ff3b7f' })
     );
     const innerRim = new THREE.Mesh(
-      new THREE.TorusGeometry(7.6, 0.18, 6, 28),
+      new THREE.TorusGeometry(8.2, 0.18, 6, 28),
       new THREE.MeshBasicMaterial({ color: '#ffd166' })
     );
     const spokeSpecs: Array<{ size: [number, number, number]; pos: [number, number, number]; rotZ?: number }> = [];
     for (let s = 0; s < 12; s++) {
-      spokeSpecs.push({ size: [0.14, 23, 0.14], pos: [0, 0, 0], rotZ: (s / 12) * Math.PI });
+      spokeSpecs.push({ size: [0.14, 25, 0.14], pos: [0, 0, 0], rotZ: (s / 12) * Math.PI });
     }
     const spokesMesh = new THREE.Mesh(
       mergeSimpleBoxes(spokeSpecs),
@@ -360,48 +373,95 @@ export class ShowroomStage {
     this.festivalWheelGroup = ferris;
     this.group.add(ferris);
 
-    // 2. Photogrammetry-Scanned PBR Asphalt Festival Terrace Floor (Rich matte-satin finish — ZERO bloom white-out!)
+    // 2A. Real-Time Planar Mirror Reflector Floor strictly inside the 15.5m Architectural Terrace (luxury dark-basalt reflection!)
+    if (!this.isSoftwareRenderer) {
+      this.reflectorMesh = new Reflector(new THREE.CircleGeometry(15.4, 48), {
+        clipBias: 0.003,
+        textureWidth: 512,
+        textureHeight: 512,
+        color: 0x2c3748
+      });
+      this.reflectorMesh.rotation.x = -Math.PI / 2;
+      this.reflectorMesh.position.y = -0.268;
+      this.group.add(this.reflectorMesh);
+    }
+
+    // 2B. Rain-Slicked Photogrammetry Dark Slate-Asphalt Terrace Overlay (rich charcoal wet finish over live Reflector!)
     this.floorMat = this.isSoftwareRenderer
       ? new THREE.MeshPhongMaterial({
-          color: '#3c4452',
-          specular: '#7a8ea8',
-          shininess: 24
+          color: '#252c38',
+          specular: '#6c7e98',
+          shininess: 26
         })
       : new THREE.MeshStandardMaterial({
-          color: '#4e5768',
-          roughness: 0.80,
-          metalness: 0.06,
-          envMapIntensity: 0.36
+          color: '#161c26',
+          roughness: 0.30,
+          metalness: 0.22,
+          envMapIntensity: 0.62,
+          transparent: true,
+          opacity: 0.78
         });
-    this.floorMesh = new THREE.Mesh(new THREE.CircleGeometry(78, 48), this.floorMat);
+    this.floorMesh = new THREE.Mesh(new THREE.CircleGeometry(15.5, 48), this.floorMat);
     this.floorMesh.rotation.x = -Math.PI / 2;
     this.floorMesh.position.y = -0.258;
     this.floorMesh.receiveShadow = !this.isSoftwareRenderer;
     this.group.add(this.floorMesh);
 
-    // Clean Panoramic Open-Air Terrace Perimeter Curb (ZERO blocking vertical pillars behind the car!)
+    // 2C. Scenic Autumn Meadow Overlook Ground outside the Terrace Rail (so distant golden trees grow from natural ground!)
+    const meadowRing = new THREE.Mesh(
+      new THREE.RingGeometry(15.45, 115, 48),
+      new THREE.MeshLambertMaterial({ color: '#4c5f34' })
+    );
+    meadowRing.rotation.x = -Math.PI / 2;
+    meadowRing.position.y = -0.34;
+    this.group.add(meadowRing);
+
+    // Clean Panoramic Open-Air Terrace Perimeter Curb + Low Architectural Rail Posts (GT7 / FH6 Scapes touch!)
     const curbMesh = new THREE.Mesh(
-      new THREE.TorusGeometry(13.5, 0.14, 8, 64),
-      new THREE.MeshLambertMaterial({ color: '#9aa4b4' })
+      new THREE.TorusGeometry(15.5, 0.16, 8, 64),
+      new THREE.MeshLambertMaterial({ color: '#647082' })
     );
     curbMesh.rotation.x = Math.PI / 2;
     curbMesh.position.y = -0.18;
     this.group.add(curbMesh);
 
-    // 3. Sculpted Brushed-Titanium & Satin-Carbon Automotive Turntable (Crisply Lit — ZERO Pitch Black or White Glare!)
+    const postGeo = new THREE.BoxGeometry(0.08, 0.72, 0.08);
+    const postMat = new THREE.MeshLambertMaterial({ color: '#3a4252' });
+    const postCount = 24;
+    const postInst = new THREE.InstancedMesh(postGeo, postMat, postCount);
+    const pDummy = new THREE.Object3D();
+    for (let i = 0; i < postCount; i++) {
+      const a = (i / postCount) * Math.PI * 2;
+      pDummy.position.set(Math.cos(a) * 15.5, 0.16, Math.sin(a) * 15.5);
+      pDummy.rotation.set(0, -a, 0);
+      pDummy.updateMatrix();
+      postInst.setMatrixAt(i, pDummy.matrix);
+    }
+    postInst.instanceMatrix.needsUpdate = true;
+    this.group.add(postInst);
+
+    const railRing = new THREE.Mesh(
+      new THREE.TorusGeometry(15.5, 0.032, 8, 64),
+      new THREE.MeshLambertMaterial({ color: '#9ea8b8' })
+    );
+    railRing.rotation.x = Math.PI / 2;
+    railRing.position.y = 0.52;
+    this.group.add(railRing);
+
+    // 3. Sculpted Brushed-Titanium & Satin-Carbon Automotive Turntable
     this.platformMat = this.isSoftwareRenderer
       ? new THREE.MeshPhongMaterial({
           map: carbonTex,
-          color: '#4e586a',
+          color: '#3c4556',
           specular: '#9ab0ca',
-          shininess: 32
+          shininess: 36
         })
       : new THREE.MeshStandardMaterial({
           map: carbonTex,
-          color: '#5c687c',
-          roughness: 0.50,
-          metalness: 0.26,
-          envMapIntensity: 0.58
+          color: '#3a4252',
+          roughness: 0.34,
+          metalness: 0.38,
+          envMapIntensity: 0.85
         });
     this.platformMesh = new THREE.Mesh(new THREE.CylinderGeometry(3.88, 4.18, 0.24, 64), this.platformMat);
     this.platformMesh.position.y = -0.12;
@@ -411,24 +471,24 @@ export class ShowroomStage {
     // Brushed Aluminum Bevel Rim framing the turntable
     this.trimRingMat = this.isSoftwareRenderer
       ? new THREE.MeshPhongMaterial({ color: '#b4c0d2', specular: '#ffffff', shininess: 110 })
-      : new THREE.MeshStandardMaterial({ color: '#c4cfdf', roughness: 0.22, metalness: 0.85, envMapIntensity: 1.4 });
+      : new THREE.MeshStandardMaterial({ color: '#c4cfdf', roughness: 0.20, metalness: 0.88, envMapIntensity: 1.55 });
     const trimRing = new THREE.Mesh(new THREE.TorusGeometry(3.96, 0.055, 10, 64), this.trimRingMat);
     trimRing.rotation.x = Math.PI / 2;
     trimRing.position.y = -0.02;
     this.turntable.add(trimRing);
 
-    // Glowing Recessed Festival LED Halo Ring
+    // Glowing Recessed Festival LED Halo Ring (HDR emissive value catches Ultra Bloom cleanly!)
     this.ledRingMat = new THREE.MeshBasicMaterial({
-      color: '#ff1464',
+      color: new THREE.Color('#ff1464').multiplyScalar(1.5),
       toneMapped: false
     });
-    const ledRing = new THREE.Mesh(new THREE.TorusGeometry(4.06, 0.028, 8, 64), this.ledRingMat);
+    const ledRing = new THREE.Mesh(new THREE.TorusGeometry(4.06, 0.032, 8, 64), this.ledRingMat);
     ledRing.rotation.x = Math.PI / 2;
     ledRing.position.y = -0.04;
     this.turntable.add(ledRing);
 
     // 4. Balanced 3-Point Commercial Automotive Studio Lighting
-    this.sunKey = new THREE.DirectionalLight('#fff2db', 3.1);
+    this.sunKey = new THREE.DirectionalLight('#fff0d6', 2.85);
     this.sunKey.position.set(10, 14, 9);
     this.sunKey.castShadow = !this.isSoftwareRenderer;
     this.sunKey.shadow.mapSize.set(2048, 2048);
@@ -438,18 +498,18 @@ export class ShowroomStage {
     this.sunKey.shadow.camera.bottom = -5.2;
     this.sunKey.shadow.camera.near = 2;
     this.sunKey.shadow.camera.far = 32;
-    this.sunKey.shadow.bias = -0.0004;
+    this.sunKey.shadow.bias = -0.00035;
     this.sunKey.shadow.normalBias = 0.018;
     this.group.add(this.sunKey);
     this.group.add(this.sunKey.target);
 
     // Warm Sunset Rim Backlight sculpting the car's flanks & wheel arches (skipped on software fallback)
-    this.rimLight = new THREE.DirectionalLight('#ffbe78', 1.35);
+    this.rimLight = new THREE.DirectionalLight('#ffbe78', 1.45);
     this.rimLight.position.set(-10, 5.5, -9);
     this.rimLight.visible = !this.isSoftwareRenderer;
     this.group.add(this.rimLight);
 
-    this.hemiLight = new THREE.HemisphereLight('#ffe6cc', '#4b5568', 1.65);
+    this.hemiLight = new THREE.HemisphereLight('#ffe6cc', '#465064', 1.45);
     this.group.add(this.hemiLight);
   }
 
@@ -506,7 +566,7 @@ export class ShowroomStage {
       ? customOpts.customPaintColor
       : team.rarity === 'forza_edition' ? '#ff1464'
       : team.secondaryColor || '#ff1464';
-    this.ledRingMat.color.set(glowColor);
+    this.ledRingMat.color.set(glowColor).multiplyScalar(1.45);
     this.drsShowcaseTimer = 1.6;
   }
 

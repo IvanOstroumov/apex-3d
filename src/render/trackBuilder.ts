@@ -3214,7 +3214,7 @@ export function buildDeciduousCardCanopyGeo(): THREE.BufferGeometry {
 /**
  * Lightweight 8-tri 3D Roadside Fern / Bracken Shrub with Bent Hemispherical Normals (15x fewer tris!)
  */
-function buildFernBushGeo(): THREE.BufferGeometry {
+export function buildFernBushGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const nShells = 4;
   for (let k = 0; k < nShells; k++) {
@@ -3257,7 +3257,7 @@ function buildFernBushGeo(): THREE.BufferGeometry {
 /**
  * Lightweight 12-tri 3D Roadside Grass Tuft (17x fewer tris than 208-tri Blender clump -> saves 850,000 tris!)
  */
-function buildFastGrassTuftGeo(): THREE.BufferGeometry {
+export function buildFastGrassTuftGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   for (let b = 0; b < 3; b++) {
     const ang = (b / 3) * Math.PI;

@@ -11,15 +11,19 @@
  * - 8x8 Spatial Chunk Culling + Biome Zone Culling + Zero-Allocation Frame Loop
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SeasonType, TimeOfDayType, WeatherType } from '../core/types';
 import type { QUALITY_CONFIG } from '../core/config';
 import { fh6Assets } from '../render/assetRegistry';
 import {
   buildBranchedTrunkGeo,
   buildDeciduousCardCanopyGeo,
+  buildFastGrassTuftGeo,
+  buildFernBushGeo,
   buildPineFrondCanopyGeo
 } from '../render/trackBuilder';
 import {
+  getCurbTexture,
   getDeciduousLeafAlphaTexture,
   getPineBranchAlphaTexture
 } from '../render/textures';
@@ -59,80 +63,80 @@ interface SeasonPalette {
 
 const SEASON_PALETTES: Record<SeasonType, SeasonPalette> = {
   spring: {
-    grassTint: new THREE.Color('#70a858'),
-    hillTint: new THREE.Color('#5a8e4a'),
-    alpineTint: new THREE.Color('#8c9690'),
-    dirtTint: new THREE.Color('#8c6d4d'),
-    decidA: new THREE.Color('#5da84e'),
-    decidB: new THREE.Color('#86c456'),
-    decidC: new THREE.Color('#f4a6c2'), // spring cherry blossoms
-    pineTint: new THREE.Color('#35663e'),
-    skyTop: new THREE.Color('#2572c4'),
+    grassTint: new THREE.Color('#5a9844'),
+    hillTint: new THREE.Color('#4a823c'),
+    alpineTint: new THREE.Color('#909aa2'),
+    dirtTint: new THREE.Color('#7c6044'),
+    decidA: new THREE.Color('#a4e67a'),
+    decidB: new THREE.Color('#cdf488'),
+    decidC: new THREE.Color('#ffc4dc'), // spring cherry blossoms
+    pineTint: new THREE.Color('#cbe8c4'),
+    skyTop: new THREE.Color('#2270c8'),
     skyHorizon: new THREE.Color('#bdddf5'),
-    fogColor: new THREE.Color('#c2dcf0'),
+    fogColor: new THREE.Color('#bedaf0'),
     sunColor: new THREE.Color('#fff5e0'),
-    sunIntensity: 2.55,
-    hemiSky: new THREE.Color('#b6deff'),
-    hemiGround: new THREE.Color('#4d5f44'),
-    lakeColor: new THREE.Color('#0f6c88'),
-    lakeRoughness: 0.08,
+    sunIntensity: 2.75,
+    hemiSky: new THREE.Color('#c0e4ff'),
+    hemiGround: new THREE.Color('#44583c'),
+    lakeColor: new THREE.Color('#0c6e8e'),
+    lakeRoughness: 0.06,
     snowFactor: 0.0,
     hdriKey: 'alpine'
   },
   summer: {
-    grassTint: new THREE.Color('#829c4a'),
-    hillTint: new THREE.Color('#6c7f40'),
-    alpineTint: new THREE.Color('#8b8a82'),
-    dirtTint: new THREE.Color('#a47e54'),
-    decidA: new THREE.Color('#3f7d36'),
-    decidB: new THREE.Color('#649c3e'),
-    decidC: new THREE.Color('#8cae42'),
-    pineTint: new THREE.Color('#2c5832'),
-    skyTop: new THREE.Color('#1962c2'),
-    skyHorizon: new THREE.Color('#d2e6f7'),
-    fogColor: new THREE.Color('#cddff0'),
-    sunColor: new THREE.Color('#fff6df'),
-    sunIntensity: 2.85,
-    hemiSky: new THREE.Color('#c0e4ff'),
-    hemiGround: new THREE.Color('#5f6342'),
-    lakeColor: new THREE.Color('#0b638c'),
-    lakeRoughness: 0.07,
+    grassTint: new THREE.Color('#669440'),
+    hillTint: new THREE.Color('#5a7c3a'),
+    alpineTint: new THREE.Color('#8c8d88'),
+    dirtTint: new THREE.Color('#96744c'),
+    decidA: new THREE.Color('#96d668'),
+    decidB: new THREE.Color('#bce874'),
+    decidC: new THREE.Color('#d4ee7c'),
+    pineTint: new THREE.Color('#c2e0ba'),
+    skyTop: new THREE.Color('#1860c6'),
+    skyHorizon: new THREE.Color('#d4e8f8'),
+    fogColor: new THREE.Color('#cbe0f2'),
+    sunColor: new THREE.Color('#fff4da'),
+    sunIntensity: 2.95,
+    hemiSky: new THREE.Color('#c8e8ff'),
+    hemiGround: new THREE.Color('#525c3c'),
+    lakeColor: new THREE.Color('#096694'),
+    lakeRoughness: 0.05,
     snowFactor: 0.0,
     hdriKey: 'monza'
   },
   autumn: {
-    grassTint: new THREE.Color('#968b46'),
-    hillTint: new THREE.Color('#916b3b'),
-    alpineTint: new THREE.Color('#847b74'),
-    dirtTint: new THREE.Color('#845b3d'),
-    decidA: new THREE.Color('#d8641c'),
-    decidB: new THREE.Color('#e8a224'),
-    decidC: new THREE.Color('#b02f20'),
-    pineTint: new THREE.Color('#315238'),
-    skyTop: new THREE.Color('#295a96'),
-    skyHorizon: new THREE.Color('#edc49b'),
-    fogColor: new THREE.Color('#dfc2a6'),
-    sunColor: new THREE.Color('#ffdbb0'),
-    sunIntensity: 2.65,
-    hemiSky: new THREE.Color('#ffdcb3'),
-    hemiGround: new THREE.Color('#614b36'),
-    lakeColor: new THREE.Color('#18556b'),
-    lakeRoughness: 0.09,
+    grassTint: new THREE.Color('#628440'),
+    hillTint: new THREE.Color('#806b3c'),
+    alpineTint: new THREE.Color('#8b8682'),
+    dirtTint: new THREE.Color('#7b563a'),
+    decidA: new THREE.Color('#ff9438'),
+    decidB: new THREE.Color('#ffd04c'),
+    decidC: new THREE.Color('#ee5634'),
+    pineTint: new THREE.Color('#cce4c4'),
+    skyTop: new THREE.Color('#245698'),
+    skyHorizon: new THREE.Color('#f0c89c'),
+    fogColor: new THREE.Color('#dfc4aa'),
+    sunColor: new THREE.Color('#ffdba8'),
+    sunIntensity: 2.85,
+    hemiSky: new THREE.Color('#ffe0be'),
+    hemiGround: new THREE.Color('#54483a'),
+    lakeColor: new THREE.Color('#145a74'),
+    lakeRoughness: 0.06,
     snowFactor: 0.0,
     hdriKey: 'monza'
   },
   winter: {
-    grassTint: new THREE.Color('#dbe6f2'),
-    hillTint: new THREE.Color('#c2d1e2'),
-    alpineTint: new THREE.Color('#eff5fc'),
-    dirtTint: new THREE.Color('#92969e'),
-    decidA: new THREE.Color('#8da2b5'),
-    decidB: new THREE.Color('#cddbe8'),
-    decidC: new THREE.Color('#6c8092'),
-    pineTint: new THREE.Color('#5a7a78'),
-    skyTop: new THREE.Color('#426b9e'),
-    skyHorizon: new THREE.Color('#d6e4f2'),
-    fogColor: new THREE.Color('#cedeed'),
+    grassTint: new THREE.Color('#dce8f4'),
+    hillTint: new THREE.Color('#c4d4e4'),
+    alpineTint: new THREE.Color('#f2f7fc'),
+    dirtTint: new THREE.Color('#8c949e'),
+    decidA: new THREE.Color('#c8d8e8'),
+    decidB: new THREE.Color('#e4eef8'),
+    decidC: new THREE.Color('#a4b8cc'),
+    pineTint: new THREE.Color('#dcecf0'),
+    skyTop: new THREE.Color('#3c68a0'),
+    skyHorizon: new THREE.Color('#d6e6f4'),
+    fogColor: new THREE.Color('#cddfed'),
     sunColor: new THREE.Color('#eef6ff'),
     sunIntensity: 2.35,
     hemiSky: new THREE.Color('#d2e6fc'),
@@ -467,6 +471,7 @@ export interface OpenWorldSceneHandle {
   network: HorizonWorldNetwork;
   sunLight: THREE.DirectionalLight;
   hemiLight: THREE.HemisphereLight;
+  sunDir: THREE.Vector3;
   setSeason: (season: SeasonType) => void;
   setTimeOfDay: (tod: TimeOfDayType, weather: WeatherType) => void;
   setDragTreeLight: (state: DragTreeState) => void;
@@ -504,14 +509,15 @@ export function buildOpenWorldScene(params: {
   const pbrRock = fh6Assets.pbr.get('rock');
   const pbrSand = fh6Assets.pbr.get('sand');
   const pbrBark = fh6Assets.pbr.get('bark');
+  const pbrStoneWall = fh6Assets.pbr.get('stonewall');
 
-  // ==================== 1. REAL 32-BIT POLY HAVEN 2K HDRI ATMOSPHERIC SKY DOME ====================
+  // ==================== 1. REAL 32-BIT POLY HAVEN 2K LINEAR HDR ATMOSPHERIC SKY DOME (FH6 MATCH!) ====================
   const initHdr = fh6Assets.hdriEquirect.get(SEASON_PALETTES[curSeason].hdriKey) ?? null;
   const skyUniforms = {
-    uTopColor: { value: new THREE.Color('#295a96') },
-    uHorizonColor: { value: new THREE.Color('#edc49b') },
-    uSunColor: { value: new THREE.Color('#ffdbb0') },
-    uSunDir: { value: new THREE.Vector3(0.55, 0.42, 0.48).normalize() },
+    uTopColor: { value: new THREE.Color('#245698') },
+    uHorizonColor: { value: new THREE.Color('#f0c89c') },
+    uSunColor: { value: new THREE.Color('#ffdba8') },
+    uSunDir: { value: new THREE.Vector3(0.42, 0.30, 0.85).normalize() },
     uHdrSky: { value: initHdr },
     uHasHdr: { value: initHdr ? 1.0 : 0.0 },
     uNightFactor: { value: 0.0 },
@@ -521,7 +527,7 @@ export function buildOpenWorldScene(params: {
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
-    toneMapped: false,
+    toneMapped: true,
     uniforms: skyUniforms,
     vertexShader: `
       varying vec3 vWorldDir;
@@ -552,29 +558,28 @@ export function buildOpenWorldScene(params: {
         vec3 gradSky = mix(uHorizonColor, uTopColor, pow(max(0.0, elev), 0.56));
 
         vec3 col = gradSky;
-        if (uHasHdr > 0.5) {
-          float u = atan(d.z, d.x) * INV_2PI + 0.5 + uCloudTime * 0.00035;
+        if (uHasHdr > 0.5 && uNightFactor < 0.78) {
+          float u = atan(d.z, d.x) * INV_2PI + 0.5 + uCloudTime * 0.00028;
           float v = asin(clamp(d.y, -0.999, 0.999)) * INV_PI + 0.5;
-          vec3 hdr = texture2D(uHdrSky, vec2(fract(u), clamp(v, 0.02, 0.98))).rgb;
-          // Filmic exposure compression so 32-bit HDR clouds look crisp & rich!
-          hdr = hdr / (hdr + vec3(1.15));
-          hdr = pow(max(hdr, vec3(0.0)), vec3(1.0 / 2.05));
-          // Blend photographic HDRI clouds seamlessly into seasonal atmosphere gradient
-          float blendAmt = smoothstep(0.0, 0.24, d.y) * (1.0 - uNightFactor * 0.65);
-          col = mix(gradSky, mix(hdr, gradSky * 1.15, 0.22), blendAmt * 0.88);
-          col *= mix(0.65, 1.08, uWeatherDim);
+          // True linear HDR Poly Haven photographed clouds (fed directly into ACES Filmic + HDR Bloom!)
+          vec3 hdr = clamp(texture2D(uHdrSky, vec2(fract(u), clamp(v, 0.02, 0.98))).rgb * 0.90 * uWeatherDim, vec3(0.0), vec3(6.8));
+          float aboveHor = smoothstep(-0.02, 0.10, d.y) * (1.0 - uNightFactor * 0.72);
+          col = mix(gradSky, hdr, aboveHor * 0.92);
         }
 
-        // Solar Mie glow & crisp sun disc
+        // Authentic FH6 Mie Solar Halo & HDR Sun Disc (triggers golden bloom & anamorphic glint!)
         float sunAmt = max(dot(d, uSunDir), 0.0);
-        col += uSunColor * pow(sunAmt, 24.0) * 0.32 * uWeatherDim * (1.0 - uNightFactor);
-        col += vec3(1.0, 0.97, 0.90) * pow(sunAmt, 520.0) * 1.15 * uWeatherDim * (1.0 - uNightFactor);
+        float mieHalo = pow(sunAmt, 10.0) * 0.42 * uWeatherDim * (1.0 - uNightFactor);
+        float sunDisc = smoothstep(0.9980, 0.9994, sunAmt) * 2.5 * uWeatherDim * (1.0 - uNightFactor);
+        col += uSunColor * (mieHalo + sunDisc);
 
-        // Soft horizon atmospheric haze blending terrain seam cleanly
-        float horHaze = exp(-abs(d.y) * 9.5);
-        col = mix(col, uHorizonColor * mix(0.35, 1.0, 1.0 - uNightFactor * 0.8), horHaze * 0.62);
+        // Soft horizon atmospheric mist blending mountains cleanly into sky
+        float horHaze = exp(-abs(d.y) * 11.5);
+        col = mix(col, uHorizonColor * mix(0.32, 0.95, 1.0 - uNightFactor * 0.8), horHaze * 0.48);
 
         gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `
   });
@@ -582,23 +587,24 @@ export function buildOpenWorldScene(params: {
   skyMesh.frustumCulled = false;
   group.add(skyMesh);
 
-  const hemiLight = new THREE.HemisphereLight('#ffdcb3', '#614b36', 1.05);
+  const hemiLight = new THREE.HemisphereLight('#ffe0be', '#5e6a54', 1.24);
   group.add(hemiLight);
+  group.add(new THREE.AmbientLight('#dce8f8', 0.36));
 
-  const sunLight = new THREE.DirectionalLight('#ffdbb0', 2.65);
-  sunLight.position.set(160, 180, 110);
+  const sunLight = new THREE.DirectionalLight('#ffdba8', 2.85);
+  sunLight.position.set(140, 150, 220);
   sunLight.castShadow = quality.shadows;
   if (quality.shadows) {
     sunLight.shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
-    sunLight.shadow.camera.near = 15;
-    sunLight.shadow.camera.far = 420;
-    const halfF = 88;
+    sunLight.shadow.camera.near = 12;
+    sunLight.shadow.camera.far = 380;
+    const halfF = 62;
     sunLight.shadow.camera.left = -halfF;
     sunLight.shadow.camera.right = halfF;
     sunLight.shadow.camera.top = halfF;
     sunLight.shadow.camera.bottom = -halfF;
-    sunLight.shadow.bias = -0.00045;
-    sunLight.shadow.normalBias = 0.045;
+    sunLight.shadow.bias = -0.00030;
+    sunLight.shadow.normalBias = 0.022;
   }
   group.add(sunLight);
   group.add(sunLight.target);
@@ -666,15 +672,17 @@ export function buildOpenWorldScene(params: {
                 vec3 rockDetail  = texture2D(uTexRock, uvNear * 0.85).rgb;
                 vec3 sandDetail  = texture2D(uTexSand, uvNear * 0.75).rgb;`}
 
-           // Slope-based alpine cliff rock exposure + altitude rocky peaks!
+           // Slope-based alpine cliff granite exposure + altitude rocky peaks!
            float slope = 1.0 - clamp(vOwWorldNorm.y, 0.0, 1.0);
-           float rockMask = clamp(smoothstep(0.08, 0.28, slope) + smoothstep(58.0, 118.0, vOwWorldPos.y) * 0.72, 0.0, 1.0);
-           float dirtMask = smoothstep(-0.3, 0.45, sin(vOwWorldPos.x * 0.0085) * cos(vOwWorldPos.z * 0.0075)) * (1.0 - rockMask) * 0.28;
+           float rockMask = clamp(smoothstep(0.06, 0.24, slope) + smoothstep(52.0, 112.0, vOwWorldPos.y) * 0.72, 0.0, 1.0);
+           float dirtMask = smoothstep(-0.25, 0.45, sin(vOwWorldPos.x * 0.0085) * cos(vOwWorldPos.z * 0.0075)) * (1.0 - rockMask) * 0.24;
 
-           // Blend real scanned PBR detail multiplicatively over biome tint
-           vec3 meadowCol = diffuseColor.rgb * mix(vec3(0.55), grassDetail * 1.68, 0.88);
-           vec3 gravelCol = mix(meadowCol, sandDetail * 1.12, dirtMask);
-           vec3 rockCol   = rockDetail * mix(vec3(0.95, 0.92, 0.88), vec3(0.76, 0.82, 0.90), uSnowFactor * 0.45);
+           // Preserve true scanned 2K Grass004 photogrammetry albedo shifted gently by normalized biome hue (NEVER double-darkened!)
+           float tintLuma = max(0.08, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));
+           vec3 tintHue = clamp(diffuseColor.rgb / tintLuma, vec3(0.62), vec3(1.42));
+           vec3 meadowCol = grassDetail * mix(vec3(1.0), tintHue, 0.48) * 1.48;
+           vec3 gravelCol = mix(meadowCol, sandDetail * 1.18, dirtMask);
+           vec3 rockCol   = rockDetail * mix(vec3(1.05, 1.02, 0.98), vec3(0.84, 0.90, 0.98), uSnowFactor * 0.45);
 
            vec3 splatCol = mix(gravelCol, rockCol, rockMask);
 
@@ -682,7 +690,7 @@ export function buildOpenWorldScene(params: {
            if (uSnowFactor > 0.01) {
              float snowCover = smoothstep(0.32, 0.08, slope) * uSnowFactor;
              float sparkle = 0.92 + 0.10 * sin(vOwWorldPos.x * 0.9) * cos(vOwWorldPos.z * 0.9);
-             vec3 snowCol = vec3(0.84, 0.89, 0.95) * mix(0.86, 1.05, sandDetail.r) * sparkle;
+             vec3 snowCol = vec3(0.86, 0.91, 0.97) * mix(0.86, 1.05, sandDetail.r) * sparkle;
              splatCol = mix(splatCol, snowCol, snowCover * 0.86);
            }
 
@@ -881,41 +889,135 @@ export function buildOpenWorldScene(params: {
   }
 
   const useRoadNormals = quality.shadows && !isSoftwareRenderer;
+  const roadNormalTex = pbrAsphalt?.normal ? pbrAsphalt.normal.clone() : null;
+  if (roadNormalTex) {
+    roadNormalTex.wrapS = THREE.RepeatWrapping;
+    roadNormalTex.wrapT = THREE.RepeatWrapping;
+    roadNormalTex.repeat.set(4, 4);
+    roadNormalTex.needsUpdate = true;
+  }
+  const roadOrmTex = pbrAsphalt?.orm ? pbrAsphalt.orm.clone() : null;
+  if (roadOrmTex) {
+    roadOrmTex.wrapS = THREE.RepeatWrapping;
+    roadOrmTex.wrapT = THREE.RepeatWrapping;
+    roadOrmTex.repeat.set(4, 4);
+    roadOrmTex.needsUpdate = true;
+  }
+  const roadUniforms = {
+    uScanAsphalt: { value: pbrAsphalt?.albedo ?? asphaltTex },
+    uHasScanAsphalt: { value: pbrAsphalt ? 1.0 : 0.0 },
+    uWetRoad: { value: curWeather === 'rain' ? 0.94 : 0.0 }
+  };
+
+  const asphaltPbrMat = useGpuPbr
+    ? new THREE.MeshStandardMaterial({
+        map: pbrAsphalt?.albedo ?? asphaltTex,
+        normalMap: roadNormalTex,
+        normalScale: new THREE.Vector2(1.15, 1.15),
+        roughnessMap: roadOrmTex,
+        roughness: 0.84,
+        metalness: 0.06,
+        envMap: envMap!,
+        envMapIntensity: 0.72,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2
+      })
+    : useRoadNormals
+    ? new THREE.MeshPhongMaterial({
+        map: asphaltTex,
+        normalMap: roadNormalTex,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        specular: '#7b8ca4',
+        shininess: 38,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2
+      })
+    : new THREE.MeshLambertMaterial({
+        map: asphaltTex,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2
+      });
+
+  // FH6 2K Photogrammetry Asphalt031 + Dual Rubbered Tire Grooves + Analytical Lines + Mirror Wet Puddles!
+  if (useGpuPbr && asphaltPbrMat instanceof THREE.MeshStandardMaterial) {
+    asphaltPbrMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uScanAsphalt = roadUniforms.uScanAsphalt;
+      shader.uniforms.uHasScanAsphalt = roadUniforms.uHasScanAsphalt;
+      shader.uniforms.uWetRoad = roadUniforms.uWetRoad;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vOwRoadUv;\nvarying vec3 vOwRoadPos;')
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvOwRoadUv = uv;\nvOwRoadPos = (modelMatrix * vec4(position, 1.0)).xyz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform sampler2D uScanAsphalt;
+           uniform float uHasScanAsphalt;
+           uniform float uWetRoad;
+           varying vec2 vOwRoadUv;
+           varying vec3 vOwRoadPos;
+           float owRHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+           float owRNoise(vec2 p) {
+             vec2 i = floor(p); vec2 f = fract(p);
+             f = f * f * (3.0 - 2.0 * f);
+             return mix(mix(owRHash(i), owRHash(i + vec2(1.0, 0.0)), f.x),
+                        mix(owRHash(i + vec2(0.0, 1.0)), owRHash(i + vec2(1.0, 1.0)), f.x), f.y);
+           }`
+        )
+        .replace(
+          '#include <map_fragment>',
+          `float uLat = vOwRoadUv.x;
+           float tarmacGain = mix(0.32, 0.22, uWetRoad);
+           vec3 scanFine = uHasScanAsphalt > 0.5
+             ? texture2D(uScanAsphalt, vOwRoadPos.xz * 0.28).rgb * tarmacGain
+             : vec3(0.09, 0.10, 0.12);
+           diffuseColor.rgb = scanFine;
+
+           // Dual dark rubbered-in racing grooves + central bitumen seam + weathered outer shoulder dust
+           float grooveL = exp(-pow((uLat - 0.27) * 6.4, 2.0));
+           float grooveR = exp(-pow((uLat - 0.73) * 6.4, 2.0));
+           float rubberGroove = clamp(grooveL + grooveR, 0.0, 1.0);
+           float tarSeam = exp(-pow((uLat - 0.50) * 140.0, 2.0));
+           float outerDust = smoothstep(0.39, 0.49, abs(uLat - 0.5));
+           diffuseColor.rgb *= (1.0 - rubberGroove * 0.30 - tarSeam * 0.34 - outerDust * 0.10);
+
+           // High-contrast wet asphalt darkening inside mirror puddle pools!
+           if (uWetRoad > 0.05) {
+             float puddleField = smoothstep(0.54, 0.70, owRNoise(vOwRoadPos.xz * 0.068)) * uWetRoad;
+             diffuseColor.rgb *= (1.0 - puddleField * 0.45);
+           }
+
+           // Razor-sharp weathered white edge stripes & golden-amber dashed highway centerline
+           float leftLine = smoothstep(0.018, 0.022, uLat) * (1.0 - smoothstep(0.036, 0.040, uLat));
+           float rightLine = smoothstep(0.960, 0.964, uLat) * (1.0 - smoothstep(0.978, 0.982, uLat));
+           float centerBand = smoothstep(0.492, 0.495, uLat) * (1.0 - smoothstep(0.505, 0.508, uLat));
+           float centerDash = smoothstep(0.08, 0.16, sin(vOwRoadUv.y * 6.28318));
+           float scuff = 0.88 * (1.0 - rubberGroove * 0.25);
+           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.74, 0.78) * scuff, max(leftLine, rightLine) * 0.92);
+           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.64, 0.16) * scuff, centerBand * centerDash * 0.90);`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+           float uLatR = vOwRoadUv.x;
+           float rGroove = clamp(exp(-pow((uLatR - 0.27) * 6.4, 2.0)) + exp(-pow((uLatR - 0.73) * 6.4, 2.0)), 0.0, 1.0);
+           roughnessFactor *= (1.0 - rGroove * 0.24);
+           if (uWetRoad > 0.05) {
+             float puddleSpec = smoothstep(0.54, 0.70, owRNoise(vOwRoadPos.xz * 0.068)) * uWetRoad;
+             roughnessFactor = mix(roughnessFactor, 0.035, puddleSpec * 0.94);
+           }`
+        );
+    };
+  }
+
   const roadMaterials: Record<'asphalt' | 'dirt' | 'concrete', THREE.MeshStandardMaterial | THREE.MeshPhongMaterial | THREE.MeshLambertMaterial> = {
-    asphalt: useGpuPbr
-      ? new THREE.MeshStandardMaterial({
-          map: asphaltTex,
-          normalMap: pbrAsphalt?.normal ?? null,
-          normalScale: new THREE.Vector2(0.62, 0.62),
-          roughnessMap: pbrAsphalt?.orm ?? null,
-          roughness: 0.56,
-          metalness: 0.14,
-          envMap: envMap!,
-          envMapIntensity: 1.15,
-          side: THREE.DoubleSide,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2
-        })
-      : useRoadNormals
-      ? new THREE.MeshPhongMaterial({
-          map: asphaltTex,
-          normalMap: pbrAsphalt?.normal ?? null,
-          normalScale: new THREE.Vector2(0.55, 0.55),
-          specular: '#7b8ca4',
-          shininess: 38,
-          side: THREE.DoubleSide,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2
-        })
-      : new THREE.MeshLambertMaterial({
-          map: asphaltTex,
-          side: THREE.DoubleSide,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2
-        }),
+    asphalt: asphaltPbrMat,
     dirt: new THREE.MeshLambertMaterial({
       map: dirtTex,
       side: THREE.DoubleSide,
@@ -927,11 +1029,11 @@ export function buildOpenWorldScene(params: {
       ? new THREE.MeshStandardMaterial({
           map: concreteTex,
           normalMap: pbrAsphalt?.normal ?? null,
-          normalScale: new THREE.Vector2(0.35, 0.35),
-          roughness: 0.68,
+          normalScale: new THREE.Vector2(0.45, 0.45),
+          roughness: 0.64,
           metalness: 0.10,
           envMap: envMap!,
-          envMapIntensity: 0.95,
+          envMapIntensity: 1.05,
           side: THREE.DoubleSide,
           polygonOffset: true,
           polygonOffsetFactor: -2,
@@ -982,7 +1084,7 @@ export function buildOpenWorldScene(params: {
     group.add(curbMesh);
   }
 
-  // ==================== 5. INSTANCED HIGHWAY GUARDRAILS, LED STREETLAMPS, ALPINE CHEVRONS & TUNNELS ====================
+  // ==================== 5. INSTANCED FH6 GUARDRAILS, DRY-STONE WALLS, WOOD FENCES, CURBS, LAMPS & GANTRIES ====================
   const propDummy = new THREE.Object3D();
   const propCol = new THREE.Color();
 
@@ -999,7 +1101,7 @@ export function buildOpenWorldScene(params: {
     });
     const tunnelMesh = new THREE.InstancedMesh(archGeo, archMat, tunnelSegs.length);
     const stripGeo = new THREE.BoxGeometry(1.1, 0.3, 11.0);
-    const stripMat = new THREE.MeshBasicMaterial({ color: '#fff2d6' });
+    const stripMat = new THREE.MeshBasicMaterial({ color: '#fff2d6', toneMapped: false });
     const stripMesh = new THREE.InstancedMesh(stripGeo, stripMat, tunnelSegs.length);
     tunnelSegs.forEach((seg, i) => {
       const mx = (seg.x0 + seg.x1) * 0.5;
@@ -1049,6 +1151,105 @@ export function buildOpenWorldScene(params: {
     group.add(guardInst);
   }
 
+  // Instanced FH6 Countryside Split-Oak Wooden Post-and-Rail Fences + Mossy Dry-Stone Walls (2 draw calls total!)
+  if (quality.shadows && !isSoftwareRenderer) {
+    const fenceSegs = network.segments.filter(
+      (s, idx) => !s.isTunnel && (s.roadId === 'lake_rally' || s.roadId === 'grand_highway') && idx % 3 === 0
+    );
+    if (fenceSegs.length > 0) {
+      const wfParts: THREE.BufferGeometry[] = [];
+      for (const zOff of [-2.4, 2.4]) {
+        const post = new THREE.BoxGeometry(0.14, 1.25, 0.14);
+        post.translate(0, 0.58, zOff);
+        wfParts.push(post);
+      }
+      for (const yRail of [0.42, 0.84]) {
+        const rail = new THREE.BoxGeometry(0.06, 0.11, 5.2);
+        rail.translate(-0.05, yRail, 0);
+        wfParts.push(rail);
+      }
+      const wfGeo = mergeGeometries(wfParts, false)!;
+      wfParts.forEach((g) => g.dispose());
+      const wfMat = new THREE.MeshLambertMaterial({ color: '#5b4430' });
+      const wfInst = new THREE.InstancedMesh(wfGeo, wfMat, fenceSegs.length * 2);
+      let wfCount = 0;
+      for (const seg of fenceSegs) {
+        const mx = (seg.x0 + seg.x1) * 0.5;
+        const my = (seg.y0 + seg.y1) * 0.5;
+        const mz = (seg.z0 + seg.z1) * 0.5;
+        if (Math.hypot(mx, mz) < 170) continue;
+        const yaw = Math.atan2(seg.dirX, seg.dirZ);
+        const off = seg.halfWidth + 3.2;
+        for (const sgn of [-1, 1]) {
+          propDummy.position.set(mx - seg.dirZ * off * sgn, my - 0.12, mz + seg.dirX * off * sgn);
+          propDummy.rotation.set(0, yaw, 0);
+          propDummy.scale.set(1, 1, 1);
+          propDummy.updateMatrix();
+          wfInst.setMatrixAt(wfCount++, propDummy.matrix);
+        }
+      }
+      wfInst.count = wfCount;
+      wfInst.instanceMatrix.needsUpdate = true;
+      group.add(wfInst);
+    }
+
+    // Photogrammetry-Scanned Mossy Dry-Stone Countryside Wall Segments along Alpine Pass!
+    const stoneSegs = network.segments.filter((s, idx) => !s.isTunnel && s.roadId === 'alpine_pass' && idx % 3 === 1);
+    if (stoneSegs.length > 0) {
+      const swGeo = new THREE.BoxGeometry(0.55, 1.05, 8.6);
+      const swMat = new THREE.MeshLambertMaterial({
+        map: pbrStoneWall?.albedo ?? pbrRock?.albedo ?? null,
+        color: '#8e8a82'
+      });
+      const swInst = new THREE.InstancedMesh(swGeo, swMat, stoneSegs.length * 2);
+      let swCount = 0;
+      for (const seg of stoneSegs) {
+        const mx = (seg.x0 + seg.x1) * 0.5;
+        const my = (seg.y0 + seg.y1) * 0.5;
+        const mz = (seg.z0 + seg.z1) * 0.5;
+        const yaw = Math.atan2(seg.dirX, seg.dirZ);
+        const off = seg.halfWidth + 2.4;
+        for (const sgn of [-1, 1]) {
+          propDummy.position.set(mx - seg.dirZ * off * sgn, my + 0.36, mz + seg.dirX * off * sgn);
+          propDummy.rotation.set(0, yaw, 0);
+          propDummy.scale.set(1, 1, 1);
+          propDummy.updateMatrix();
+          swInst.setMatrixAt(swCount++, propDummy.matrix);
+        }
+      }
+      swInst.count = swCount;
+      swInst.instanceMatrix.needsUpdate = true;
+      swInst.receiveShadow = true;
+      group.add(swInst);
+    }
+
+    // 3D Raised Bicolore Red/White Apex Racing Curbs along Alpine Pass & Festival Ring (1 draw call!)
+    const rcSegs = network.segments.filter((s, idx) => !s.isTunnel && (s.roadId === 'alpine_pass' || s.roadId === 'festival_ring') && idx % 2 === 0);
+    if (rcSegs.length > 0) {
+      const rcGeo = new THREE.BoxGeometry(0.85, 0.12, 7.6);
+      const rcMat = new THREE.MeshLambertMaterial({ map: getCurbTexture(['#d61f26', '#eef2f6']) });
+      const rcInst = new THREE.InstancedMesh(rcGeo, rcMat, rcSegs.length * 2);
+      let rcCount = 0;
+      for (const seg of rcSegs) {
+        const mx = (seg.x0 + seg.x1) * 0.5;
+        const my = (seg.y0 + seg.y1) * 0.5 + 0.30;
+        const mz = (seg.z0 + seg.z1) * 0.5;
+        const yaw = Math.atan2(seg.dirX, seg.dirZ);
+        const off = seg.halfWidth + 0.38;
+        for (const sgn of [-1, 1]) {
+          propDummy.position.set(mx - seg.dirZ * off * sgn, my, mz + seg.dirX * off * sgn);
+          propDummy.rotation.set(0, yaw, 0);
+          propDummy.scale.set(1, 1, 1);
+          propDummy.updateMatrix();
+          rcInst.setMatrixAt(rcCount++, propDummy.matrix);
+        }
+      }
+      rcInst.count = rcCount;
+      rcInst.instanceMatrix.needsUpdate = true;
+      group.add(rcInst);
+    }
+  }
+
   // Instanced Curved Modern Highway LED Streetlamps (2 draw calls: steel mast + LED head!)
   const lampSegs = network.segments.filter(
     (s, idx) =>
@@ -1056,7 +1257,7 @@ export function buildOpenWorldScene(params: {
       (s.roadId === 'grand_highway' || s.roadId === 'festival_ring' || s.roadId === 'central_spine') &&
       idx % 4 === 0
   );
-  const lampHeadMat = new THREE.MeshBasicMaterial({ color: '#fff3d6' });
+  const lampHeadMat = new THREE.MeshBasicMaterial({ color: '#fff3d6', toneMapped: false });
   if (lampSegs.length > 0) {
     const poleGeo = new THREE.CylinderGeometry(0.11, 0.16, 8.6, 6);
     const poleMat = new THREE.MeshLambertMaterial({ color: '#556378' });
@@ -1433,10 +1634,10 @@ export function buildOpenWorldScene(params: {
   group.add(portGroup);
 
   // ==================== 9. PHOTOREALISTIC MULTI-BRANCH 3D FORESTS + BILLBOARD IMPOSTORS + ROCK BOULDERS ====================
-  const totalNearTrees = quality.treeMult > 0.7 ? 380 : quality.treeMult > 0.4 ? 220 : 65;
+  const totalNearTrees = quality.treeMult > 0.7 ? 280 : quality.treeMult > 0.4 ? 180 : 60;
   const decidCap = Math.round(totalNearTrees * 0.55);
   const pineCap = totalNearTrees - decidCap;
-  const farBillboardCap = quality.treeMult > 0.45 ? 460 : 260;
+  const farBillboardCap = quality.treeMult > 0.45 ? 440 : 240;
 
   const decidTrunkGeo = buildBranchedTrunkGeo(false);
   const pineTrunkGeo = buildBranchedTrunkGeo(true);
@@ -1461,7 +1662,7 @@ export function buildOpenWorldScene(params: {
            transformed.x += sin(uWindTime * 1.7 + instanceMatrix[3][0] * 0.09 + instanceMatrix[3][2] * 0.09) * 0.28 * hMask;`
         );
     }
-    // Bent hemispherical normals + warm golden-hour leaf subsurface scattering!
+    // Bent hemispherical normals + sky-fill leaf bounce + warm golden-hour subsurface translucency!
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <normal_fragment_begin>',
@@ -1471,9 +1672,9 @@ export function buildOpenWorldScene(params: {
       )
       .replace(
         '#include <opaque_fragment>',
-        `vec3 viewToSun = normalize(vec3(0.58, 0.35, 0.48));
-         float backLit = pow(clamp(dot(normalize(-vViewPosition), -viewToSun), 0.0, 1.0), 3.0);
-         outgoingLight += diffuseColor.rgb * vec3(0.45, 0.50, 0.20) * backLit * 0.45;
+        `vec3 viewToSun = normalize(vec3(0.42, 0.30, 0.85));
+         float backLit = pow(clamp(dot(normalize(-vViewPosition), -viewToSun), 0.0, 1.0), 2.5);
+         outgoingLight += diffuseColor.rgb * (vec3(0.30, 0.34, 0.24) + vec3(0.55, 0.58, 0.24) * backLit * 0.65);
          #include <opaque_fragment>`
       );
   };
@@ -1649,10 +1850,18 @@ export function buildOpenWorldScene(params: {
   pineCanopyInst.instanceMatrix.needsUpdate = true;
   farBillboardInst.instanceMatrix.needsUpdate = true;
 
-  // Lush Roadside 3D Swaying Wild Grass Clumps (1 single GPU instanced draw call on real GPUs!)
+  // Ultra-Light FH6 Roadside 3D Grass Tufts (12 tris each -> 17x lighter than Blender clump, saves 450,000+ tris!)
+  // + Lush 8-Tri Alpha-Tested Fern/Bracken Shrubs (sharing decidCanopyMat -> 0 extra shaders!)
   let wildGrassMat: THREE.MeshLambertMaterial | null = null;
-  if (!isSoftwareRenderer && quality.shadows && fh6Assets.wildGrassClump) {
-    const grassCap = quality.treeMult > 0.7 ? 2400 : 1200;
+  let fastGrassGeo: THREE.BufferGeometry | null = null;
+  let fernGeo: THREE.BufferGeometry | null = null;
+  let fernInst: THREE.InstancedMesh | null = null;
+  let fernPlaced = 0;
+  const fernSeeds: number[] = [];
+
+  if (!isSoftwareRenderer && quality.shadows) {
+    const grassCap = quality.treeMult > 0.7 ? 2000 : 1000;
+    fastGrassGeo = buildFastGrassTuftGeo();
     wildGrassMat = new THREE.MeshLambertMaterial({
       color: '#d8e8a8',
       vertexColors: true,
@@ -1666,41 +1875,41 @@ export function buildOpenWorldScene(params: {
           .replace(
             '#include <begin_vertex>',
             `#include <begin_vertex>
-             float gH = clamp(position.y * 1.4, 0.0, 1.0);
+             float gH = clamp(position.y * 2.2, 0.0, 1.0);
              vec3 gInst = vec3(0.0);
              #ifdef USE_INSTANCING
                gInst = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
              #endif
              float gW = sin(uWindTime * 2.3 + gInst.x * 0.25 + gInst.z * 0.21);
-             transformed.x += gW * 0.14 * gH * gH;
-             transformed.z += cos(uWindTime * 1.8 + gInst.z * 0.28) * 0.09 * gH * gH;`
+             transformed.x += gW * 0.11 * gH * gH;
+             transformed.z += cos(uWindTime * 1.8 + gInst.z * 0.28) * 0.07 * gH * gH;`
           );
       };
     }
 
-    const grassInst = new THREE.InstancedMesh(fh6Assets.wildGrassClump, wildGrassMat, grassCap);
+    const grassInst = new THREE.InstancedMesh(fastGrassGeo, wildGrassMat, grassCap);
     let gPlaced = 0;
-    const stepSeg = Math.max(1, Math.floor(segCount / Math.max(1, Math.floor(grassCap / 6))));
+    const stepSeg = Math.max(1, Math.floor(segCount / Math.max(1, Math.floor(grassCap / 8))));
     for (let i = 0; i < segCount && gPlaced < grassCap; i += stepSeg) {
       const seg = network.segments[i];
       if (seg.biome === 'airport') continue;
       const rx = -seg.dirZ;
       const rz = seg.dirX;
       for (const side of [-1, 1]) {
-        for (let k = 0; k < 3 && gPlaced < grassCap; k++) {
+        for (let k = 0; k < 4 && gPlaced < grassCap; k++) {
           const seed = i * 29.7 + side * 13.1 + k * 5.9;
           const u = ((Math.sin(seed) * 43758.5) % 1 + 1) % 1;
-          const lat = seg.halfWidth + 1.6 + Math.abs(Math.sin(seed * 1.7)) * 8.5;
+          const lat = seg.halfWidth + 1.35 + Math.abs(Math.sin(seed * 1.7)) * 9.2;
           const gx = seg.x0 + (seg.x1 - seg.x0) * u + rx * side * lat;
           const gz = seg.z0 + (seg.z1 - seg.z0) * u + rz * side * lat;
           if (Math.hypot(gx, gz) < 166) continue;
           if (Math.hypot(gx - LAKE_CENTER_X, gz - LAKE_CENTER_Z) < LAKE_RADIUS + 14) continue;
-          if (network.findNearestRoad(gx, gz).dist < seg.halfWidth + 1.3) continue;
+          if (network.findNearestRoad(gx, gz).dist < seg.halfWidth + 1.15) continue;
           const gy = network.getGroundHeight(gx, gz, 'autumn');
-          const gs = 1.65 + Math.abs(Math.sin(seed * 2.3)) * 1.45;
-          propDummy.position.set(gx, gy - 0.08, gz);
+          const gs = 0.72 + Math.abs(Math.sin(seed * 2.3)) * 0.62;
+          propDummy.position.set(gx, gy - 0.05, gz);
           propDummy.rotation.set(0, seed % 6.28, 0);
-          propDummy.scale.set(gs, gs * 1.15, gs);
+          propDummy.scale.set(gs * 1.15, gs, gs * 1.15);
           propDummy.updateMatrix();
           grassInst.setMatrixAt(gPlaced++, propDummy.matrix);
         }
@@ -1708,8 +1917,44 @@ export function buildOpenWorldScene(params: {
     }
     grassInst.count = gPlaced;
     grassInst.instanceMatrix.needsUpdate = true;
-    grassInst.receiveShadow = true;
+    grassInst.receiveShadow = false;
     group.add(grassInst);
+
+    // 8-Tri Roadside Fern & Bracken Shrubs (matches FH6 Monza/Alpine verge richness!)
+    const fernCap = quality.treeMult > 0.7 ? 650 : 350;
+    fernGeo = buildFernBushGeo();
+    fernInst = new THREE.InstancedMesh(fernGeo, decidCanopyMat, fernCap);
+    const fStep = Math.max(1, Math.floor(segCount / Math.max(1, Math.floor(fernCap / 2))));
+    for (let i = 0; i < segCount && fernPlaced < fernCap; i += fStep) {
+      const seg = network.segments[i];
+      if (seg.biome === 'airport') continue;
+      const rx = -seg.dirZ;
+      const rz = seg.dirX;
+      for (const side of [-1, 1]) {
+        if (fernPlaced >= fernCap) break;
+        const seed = i * 41.3 + side * 19.7;
+        const u = ((Math.sin(seed) * 28311.3) % 1 + 1) % 1;
+        const lat = seg.halfWidth + 2.6 + Math.abs(Math.sin(seed * 1.9)) * 11.5;
+        const fx = seg.x0 + (seg.x1 - seg.x0) * u + rx * side * lat;
+        const fz = seg.z0 + (seg.z1 - seg.z0) * u + rz * side * lat;
+        if (Math.hypot(fx, fz) < 170) continue;
+        if (Math.hypot(fx - LAKE_CENTER_X, fz - LAKE_CENTER_Z) < LAKE_RADIUS + 16) continue;
+        if (network.findNearestRoad(fx, fz).dist < seg.halfWidth + 2.0) continue;
+        const fy = network.getGroundHeight(fx, fz, 'autumn');
+        const fs = 0.68 + Math.abs(Math.sin(seed * 2.7)) * 0.78;
+        propDummy.position.set(fx, fy - 0.12, fz);
+        propDummy.rotation.set(0, seed % 6.28, 0);
+        propDummy.scale.set(fs, fs * 0.86, fs);
+        propDummy.updateMatrix();
+        fernInst.setMatrixAt(fernPlaced, propDummy.matrix);
+        fernSeeds.push(fernPlaced % 3);
+        fernPlaced++;
+      }
+    }
+    fernInst.count = fernPlaced;
+    fernInst.instanceMatrix.needsUpdate = true;
+    fernInst.receiveShadow = false;
+    group.add(fernInst);
   }
 
   const paintFoliageSeason = (season: SeasonType) => {
@@ -1725,12 +1970,19 @@ export function buildOpenWorldScene(params: {
       const k = bbSeeds[i];
       farBillboardInst.setColorAt(i, k === 0 ? pal.decidA : k === 1 ? pal.decidB : k === 2 ? pal.decidC : pal.pineTint);
     }
+    if (fernInst) {
+      for (let i = 0; i < fernPlaced; i++) {
+        const k = fernSeeds[i];
+        fernInst.setColorAt(i, k === 0 ? pal.pineTint : k === 1 ? pal.decidA : pal.decidB);
+      }
+      if (fernInst.instanceColor) fernInst.instanceColor.needsUpdate = true;
+    }
     if (wildGrassMat) {
       wildGrassMat.color.set(
-        season === 'autumn' ? '#e8c47a'
+        season === 'autumn' ? '#cce094'
           : season === 'winter' ? '#c8d8e6'
             : season === 'spring' ? '#b8f08c'
-              : '#c8e078'
+              : '#c8e482'
       );
     }
     if (decidCanopyInst.instanceColor) decidCanopyInst.instanceColor.needsUpdate = true;
@@ -1742,7 +1994,7 @@ export function buildOpenWorldScene(params: {
 
   // Instanced 3D Sculpted Rocky Cliff Boulders (from scenery_nature.glb!) along Alpine Pass & Lake Shore
   if (fh6Assets.cliffBoulderA) {
-    const rockCount = quality.treeMult > 0.5 ? 100 : quality.treeMult > 0.3 ? 55 : 24;
+    const rockCount = quality.treeMult > 0.5 ? 48 : quality.treeMult > 0.3 ? 32 : 18;
     const rockMat = new THREE.MeshLambertMaterial({
       map: pbrRock?.albedo ?? null
     });
@@ -1819,38 +2071,38 @@ export function buildOpenWorldScene(params: {
 
   // ==================== 11. 18 GLOWING 3D EVENT PORTALS (GPU INSTANCED: 3 DRAW CALLS) ====================
   const evCount = Math.max(1, network.events.length);
-  const portalRingGeo = new THREE.RingGeometry(4.8, 6.2, 24);
+  const portalRingGeo = new THREE.RingGeometry(4.0, 4.9, 24);
   portalRingGeo.rotateX(-Math.PI / 2);
   const portalRingsMesh = new THREE.InstancedMesh(
     portalRingGeo,
-    new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.78, side: THREE.DoubleSide }),
+    new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.65, side: THREE.DoubleSide }),
     evCount
   );
   const portalBeamsMesh = new THREE.InstancedMesh(
-    new THREE.CylinderGeometry(3.2, 4.8, 36, 12, 1, true),
-    new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide }),
+    new THREE.CylinderGeometry(1.1, 1.8, 20, 10, 1, true),
+    new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.055, depthWrite: false, side: THREE.DoubleSide }),
     evCount
   );
   const portalIconsMesh = new THREE.InstancedMesh(
-    new THREE.OctahedronGeometry(1.9, 0),
+    new THREE.OctahedronGeometry(1.35, 0),
     new THREE.MeshBasicMaterial({ color: '#ffffff' }),
     evCount
   );
   network.events.forEach((ev, i) => {
     propCol.set(ev.color);
-    propDummy.position.set(ev.x, ev.y + 0.34, ev.z);
+    propDummy.position.set(ev.x, ev.y + 0.32, ev.z);
     propDummy.rotation.set(0, 0, 0);
     propDummy.scale.set(1, 1, 1);
     propDummy.updateMatrix();
     portalRingsMesh.setMatrixAt(i, propDummy.matrix);
     portalRingsMesh.setColorAt(i, propCol);
 
-    propDummy.position.set(ev.x, ev.y + 18.2, ev.z);
+    propDummy.position.set(ev.x, ev.y + 10.2, ev.z);
     propDummy.updateMatrix();
     portalBeamsMesh.setMatrixAt(i, propDummy.matrix);
     portalBeamsMesh.setColorAt(i, propCol);
 
-    propDummy.position.set(ev.x, ev.y + 9.5, ev.z);
+    propDummy.position.set(ev.x, ev.y + 6.8, ev.z);
     propDummy.updateMatrix();
     portalIconsMesh.setMatrixAt(i, propDummy.matrix);
     portalIconsMesh.setColorAt(i, propCol);
@@ -2066,7 +2318,7 @@ export function buildOpenWorldScene(params: {
       hdrKey = 'city';
       skyUniforms.uSunDir.value.set(-0.4, 0.65, -0.5).normalize();
     } else {
-      skyUniforms.uSunDir.value.set(0.54, 0.46, 0.44).normalize();
+      skyUniforms.uSunDir.value.set(0.42, 0.30, 0.85).normalize();
     }
 
     const weatherDim = weather === 'rain' ? 0.52 : weather === 'overcast' ? 0.75 : 1.0;
@@ -2113,9 +2365,12 @@ export function buildOpenWorldScene(params: {
     lakeMat.opacity = season === 'winter' ? 1.0 : 0.90;
     lakeMat.needsUpdate = true;
 
+    // Live FH6 Specular Puddle Shader Uniform + PBR Asphalt Wetness
+    roadUniforms.uWetRoad.value = weather === 'rain' ? 0.94 : 0.0;
     if (roadMaterials.asphalt instanceof THREE.MeshStandardMaterial) {
-      roadMaterials.asphalt.roughness = weather === 'rain' ? 0.24 : season === 'spring' ? 0.62 : 0.74;
-      roadMaterials.asphalt.envMapIntensity = weather === 'rain' ? 1.45 : 0.68;
+      roadMaterials.asphalt.roughness = weather === 'rain' ? 0.44 : 0.84;
+      roadMaterials.asphalt.metalness = weather === 'rain' ? 0.20 : 0.06;
+      roadMaterials.asphalt.envMapIntensity = weather === 'rain' ? 1.85 : 0.72;
     } else if (roadMaterials.asphalt instanceof THREE.MeshPhongMaterial) {
       roadMaterials.asphalt.shininess = weather === 'rain' ? 110 : season === 'spring' ? 56 : 34;
     }
@@ -2133,6 +2388,7 @@ export function buildOpenWorldScene(params: {
     network,
     sunLight,
     hemiLight,
+    sunDir: skyUniforms.uSunDir.value,
     setSeason(season: SeasonType) {
       if (season === curSeason) return;
       paintTerrainChunks(season);
@@ -2166,24 +2422,24 @@ export function buildOpenWorldScene(params: {
       // Rotate Ferris Wheel smoothly
       ferrisWheel.rotation.z = animClock * 0.14;
 
-      // Throttled portal animation + proximity beam fade so nearby portal cylinder never clouds the camera lens!
+      // Throttled portal animation + 45m proximity beam fade so nearby portal cylinder never clouds the vista!
       portalUpdateTick++;
       if ((portalUpdateTick & 1) === 0) {
-        const bobY = Math.sin(animClock * 2.4) * 0.72;
+        const bobY = Math.sin(animClock * 2.4) * 0.55;
         for (let i = 0; i < network.events.length; i++) {
           const ev = network.events[i];
           const pdx = ev.x - playerPos.x;
           const pdz = ev.z - playerPos.z;
-          const tooClose = pdx * pdx + pdz * pdz < 18 * 18;
+          const tooClose = pdx * pdx + pdz * pdz < 45 * 45;
           const sc = tooClose ? 0 : 1;
 
-          propDummy.position.set(ev.x, ev.y + 9.4 + bobY, ev.z);
+          propDummy.position.set(ev.x, ev.y + 6.8 + bobY, ev.z);
           propDummy.rotation.set(0, animClock * 1.4 + i * 0.4, 0);
           propDummy.scale.setScalar(sc);
           propDummy.updateMatrix();
           portalIconsMesh.setMatrixAt(i, propDummy.matrix);
 
-          propDummy.position.set(ev.x, ev.y + 18.2, ev.z);
+          propDummy.position.set(ev.x, ev.y + 10.2, ev.z);
           propDummy.rotation.set(0, 0, 0);
           propDummy.scale.setScalar(sc);
           propDummy.updateMatrix();
@@ -2224,6 +2480,8 @@ export function buildOpenWorldScene(params: {
     dispose(sc: THREE.Scene) {
       sc.remove(group);
       asphaltTex.dispose();
+      roadNormalTex?.dispose();
+      roadOrmTex?.dispose();
       dirtTex.dispose();
       concreteTex.dispose();
       plazaTex.dispose();
@@ -2250,6 +2508,8 @@ export function buildOpenWorldScene(params: {
       pineCanopyMat.dispose();
       billboardMat.dispose();
       wildGrassMat?.dispose();
+      fastGrassGeo?.dispose();
+      fernGeo?.dispose();
       containerGeo.dispose();
       containerMat.dispose();
       if (gpsMesh) gpsMesh.geometry.dispose();
