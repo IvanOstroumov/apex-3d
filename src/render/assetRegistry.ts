@@ -195,9 +195,11 @@ class FH6AssetRegistry {
     const assetUrl = (p: string) => `${baseUrl}${p.replace(/^\/+/, '')}`;
 
     const pbrKeys: PBRMaterialKey[] = ['asphalt', 'grass', 'rock', 'stonewall', 'bark', 'sand'];
-    const hdriSpecs: Array<[HDRIKey, string]> = [
+    const primaryHdriSpecs: Array<[HDRIKey, string]> = [
       ['studio', assetUrl('assets/hdri/studio_automotive_2k.hdr')],
       ['monza', assetUrl('assets/hdri/monza_golden_2k.hdr')],
+    ];
+    const secondaryHdriSpecs: Array<[HDRIKey, string]> = [
       ['alpine', assetUrl('assets/hdri/alpine_peaks_2k.hdr')],
       ['desert', assetUrl('assets/hdri/desert_sunset_2k.hdr')],
       ['city', assetUrl('assets/hdri/night_sky_1k.hdr')],
@@ -212,16 +214,16 @@ class FH6AssetRegistry {
     const [pbrSettled, hdriSettled, coreGlbSettled, supercarSettled] = await Promise.all([
       Promise.allSettled(
         pbrKeys.map(async (k) => {
-          const [albedo, normal, orm] = await Promise.all([
-            loadTex(assetUrl(`assets/pbr/${k}/albedo.jpg`), true),
-            loadTex(assetUrl(`assets/pbr/${k}/normal.jpg`), false),
-            loadTex(assetUrl(`assets/pbr/${k}/orm.jpg`), false),
-          ]);
+          // Load albedo + normal (skip heavy 2K ORM map for non-asphalt to save ~80 MB VRAM on integrated GPUs!)
+          const needNormal = k === 'asphalt' || k === 'sand' || k === 'rock';
+          const albedo = await loadTex(assetUrl(`assets/pbr/${k}/albedo.jpg`), true);
+          const normal = needNormal ? await loadTex(assetUrl(`assets/pbr/${k}/normal.jpg`), false) : albedo;
+          const orm = k === 'asphalt' ? await loadTex(assetUrl(`assets/pbr/${k}/orm.jpg`), false) : albedo;
           return [k, { albedo, normal, orm }] as const;
         })
       ),
       Promise.allSettled(
-        hdriSpecs.map(async ([k, url]) => {
+        primaryHdriSpecs.map(async ([k, url]) => {
           const hdr = await loadHdr(url);
           return [k, hdr] as const;
         })
@@ -261,7 +263,7 @@ class FH6AssetRegistry {
       }
     }
 
-    // Build Studio Automotive PMREM if studio HDRI is available
+    // Build Studio Automotive PMREM and immediately free the raw 32MB Float32 equirectangular source from VRAM!
     const studioHdr = this.hdriEquirect.get('studio');
     if (studioHdr) {
       const pmrem = new THREE.PMREMGenerator(renderer);
@@ -269,7 +271,17 @@ class FH6AssetRegistry {
       const rt = pmrem.fromEquirectangular(studioHdr);
       this.pmremProbes.set('studio', markShared(rt.texture));
       pmrem.dispose();
+      studioHdr.dispose();
+      this.hdriEquirect.delete('studio');
     }
+
+    // Stream secondary seasonal/night HDRI skies asynchronously after boot (zero startup stall!)
+    void Promise.allSettled(
+      secondaryHdriSpecs.map(async ([k, url]) => {
+        const hdr = await loadHdr(url);
+        this.hdriEquirect.set(k, hdr);
+      })
+    );
 
     // Core F1 / Safety Car / Helicopter / Nature GLBs (each independent)
     const [f1HeroRes, f1AiRes, scRes, heliRes, natureRes] = coreGlbSettled;

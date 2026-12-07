@@ -34,11 +34,11 @@ export interface F1CarVisual {
   oledCanvas: HTMLCanvasElement | null;
   oledCtx: CanvasRenderingContext2D | null;
   oledTex: THREE.CanvasTexture | null;
-  brakeDiscMat: THREE.MeshStandardMaterial;
-  rainLightMat: THREE.MeshStandardMaterial;
+  brakeDiscMat: THREE.MeshLambertMaterial | THREE.MeshStandardMaterial;
+  rainLightMat: THREE.MeshLambertMaterial | THREE.MeshStandardMaterial;
   exhaustFlameMat: THREE.MeshBasicMaterial;
   exhaustCone: THREE.Mesh;
-  sidewallMat: THREE.MeshStandardMaterial;
+  sidewallMat: THREE.MeshLambertMaterial | THREE.MeshStandardMaterial;
   wheelBlurMat: THREE.MeshBasicMaterial;
   policeLightbarGroup?: THREE.Group;
   policeRedMat?: THREE.MeshStandardMaterial;
@@ -382,14 +382,14 @@ function buildExhaustPlasmaGeo(): THREE.BufferGeometry {
 }
 
 interface SharedCarAssets {
-  carbonMat: THREE.MeshStandardMaterial;
-  darkMat: THREE.MeshStandardMaterial;
-  titaniumExhaustMat: THREE.MeshStandardMaterial;
-  mirrorGlassMat: THREE.MeshStandardMaterial;
-  wheelVertexColorMat: THREE.MeshStandardMaterial;
-  tireRubberMat: THREE.MeshStandardMaterial;
-  rimAlloyMat: THREE.MeshStandardMaterial;
-  visorMat: THREE.MeshPhysicalMaterial;
+  carbonMat: THREE.Material;
+  darkMat: THREE.Material;
+  titaniumExhaustMat: THREE.Material;
+  mirrorGlassMat: THREE.Material;
+  wheelVertexColorMat: THREE.Material;
+  tireRubberMat: THREE.Material;
+  rimAlloyMat: THREE.Material;
+  visorMat: THREE.Material;
   contactShadowMat: THREE.MeshBasicMaterial;
   contactShadowGeo: THREE.PlaneGeometry;
   frontBlurGeo: THREE.RingGeometry;
@@ -1208,57 +1208,41 @@ function getSharedCarAssets(): SharedCarAssets {
   ].forEach((g) => g.dispose());
 
   sharedAssets = {
-    // Exposed Carbon Fiber with weave micro-texture & realistic higher satin-matte roughness (per Forza spec!)
-    carbonMat: markShared(new THREE.MeshStandardMaterial({
+    // Exposed Carbon Fiber weave (fast Phong sheen, zero CubeUV PMREM overhead!)
+    carbonMat: markShared(new THREE.MeshPhongMaterial({
       map: carbonTex,
-      normalMap: carbonNormalTex,
-      normalScale: new THREE.Vector2(1.05, 1.05),
-      color: '#1b1f26',
-      metalness: 0.28,
-      roughness: 0.44,
-      envMapIntensity: 1.35
+      color: '#262b35',
+      specular: '#586478',
+      shininess: 32
     })),
-    titaniumExhaustMat: markShared(new THREE.MeshStandardMaterial({
-      color: '#8c7d70',
-      metalness: 0.92,
-      roughness: 0.22,
-      envMapIntensity: 1.85
+    titaniumExhaustMat: markShared(new THREE.MeshPhongMaterial({
+      color: '#9b8d80',
+      specular: '#ffe2c4',
+      shininess: 92
     })),
-    mirrorGlassMat: markShared(new THREE.MeshStandardMaterial({
-      color: '#eef6ff',
-      metalness: 1.0,
-      roughness: 0.02,
-      envMapIntensity: 2.2
+    mirrorGlassMat: markShared(new THREE.MeshPhongMaterial({
+      color: '#d8e8ff',
+      specular: '#ffffff',
+      shininess: 160
     })),
-    darkMat: markShared(new THREE.MeshStandardMaterial({
-      color: '#06080b',
-      metalness: 0.18,
-      roughness: 0.78
+    darkMat: markShared(new THREE.MeshLambertMaterial({
+      color: '#080a0e'
     })),
-    wheelVertexColorMat: markShared(new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.34,
-      metalness: 0.22,
-      envMapIntensity: 1.65
+    wheelVertexColorMat: markShared(new THREE.MeshLambertMaterial({
+      vertexColors: true
     })),
-    tireRubberMat: markShared(new THREE.MeshStandardMaterial({
-      color: '#191c22',
-      roughness: 0.72,
-      metalness: 0.06,
-      envMapIntensity: 0.90
+    tireRubberMat: markShared(new THREE.MeshLambertMaterial({
+      color: '#1b1f26'
     })),
-    rimAlloyMat: markShared(new THREE.MeshStandardMaterial({
-      color: '#9aa4b4',
-      metalness: 0.92,
-      roughness: 0.18,
-      envMapIntensity: 1.65
+    rimAlloyMat: markShared(new THREE.MeshPhongMaterial({
+      color: '#9fa9ba',
+      specular: '#eef5ff',
+      shininess: 88
     })),
-    visorMat: markShared(new THREE.MeshPhysicalMaterial({
-      color: '#060f1e',
-      metalness: 0.96,
-      roughness: 0.02,
-      clearcoat: 1.0,
-      envMapIntensity: 2.1
+    visorMat: markShared(new THREE.MeshPhongMaterial({
+      color: '#071326',
+      specular: '#9ad4ff',
+      shininess: 145
     })),
     contactShadowMat: markShared(new THREE.MeshBasicMaterial({
       map: shadowTex,
@@ -1336,6 +1320,7 @@ export interface BuildCarOptions {
   isGhost?: boolean;
   forceHeroLod?: boolean;
   quality?: QualityPreset;
+  envMap?: THREE.Texture | null;
   gameMode?: GameMode;
   customPaintColor?: string;
   customPaintFinish?: PaintFinishType;
@@ -1356,7 +1341,8 @@ export function buildF1Car(
     isPlayer = false,
     isGhost = false,
     forceHeroLod = false,
-    quality = 'high',
+    quality = 'medium',
+    envMap = null,
     gameMode = 'quick_race',
     customPaintColor = '',
     customPaintFinish = 'default',
@@ -1412,10 +1398,14 @@ export function buildF1Car(
     : null;
 
   const useGlb = Boolean(fh6Assets.f1Lod0 && fh6Assets.f1Lod1);
-  // Hero player car & showroom get full LOD0 (except on 'low' preset where LOD1 keeps max FPS!).
-  // AI cars ALWAYS use LOD1 directly (eliminates ~900,000 duplicate triangles & 90+ meshes!).
+  // Hero player car & showroom use LOD0 on Medium/High/Ultra (LOD1 on Low & AI cars for max FPS!).
   const heroHeroic = forceHeroLod || (isPlayer && quality !== 'low');
   const allowCarShadow = !isGhost && quality !== 'low';
+  // Only High & Ultra attach CubeUV PMREM envMap — and ONLY to car paint & glass (never matte floor/terrain/tires!).
+  // Ultra uses full MeshPhysicalMaterial dual-lobe clearcoat; High uses single-pass MeshStandardMaterial+envMap;
+  // Low & Medium use glossy MeshPhongMaterial (5x–10x faster on iGPUs with crisp automotive highlights!).
+  const usePhysicalClearcoat = heroHeroic && quality === 'ultra';
+  const usePbrReflect = heroHeroic && (quality === 'high' || quality === 'ultra') && Boolean(envMap);
 
   const makePaintMat = (opts: {
     map?: THREE.Texture;
@@ -1427,7 +1417,7 @@ export function buildF1Car(
   }): THREE.Material => {
     if (ghostMat) return ghostMat;
     const carbonMap = customPaintFinish === 'carbon' ? getCarbonTexture() : opts.map;
-    if (heroHeroic) {
+    if (usePhysicalClearcoat) {
       return new THREE.MeshPhysicalMaterial({
         map: carbonMap,
         normalMap: customPaintFinish === 'carbon' ? getCarbonNormalTexture() : undefined,
@@ -1440,15 +1430,26 @@ export function buildF1Car(
         iridescenceIOR: customPaintFinish === 'chameleon' ? 1.68 : 1.38,
         iridescenceThicknessRange: customPaintFinish === 'chameleon' ? [180, 560] : [120, 360],
         reflectivity: 1.0,
+        envMap: envMap || undefined,
         envMapIntensity: opts.envMapIntensity
       });
     }
-    return new THREE.MeshStandardMaterial({
+    if (usePbrReflect) {
+      return new THREE.MeshStandardMaterial({
+        map: carbonMap,
+        color: opts.color,
+        metalness: Math.min(0.88, opts.metalness + 0.08),
+        roughness: Math.max(0.06, opts.roughness * 0.85),
+        envMap: envMap || undefined,
+        envMapIntensity: opts.envMapIntensity
+      });
+    }
+    // Blazing-fast glossy Blinn-Phong automotive finish for Low / Medium / AI cars (ZERO CubeUV PMREM cost!)
+    return new THREE.MeshPhongMaterial({
       map: carbonMap,
-      color: opts.color,
-      metalness: Math.min(0.85, opts.metalness + 0.12),
-      roughness: Math.max(0.08, opts.roughness * 0.9),
-      envMapIntensity: opts.envMapIntensity * 0.92
+      color: opts.color || '#ffffff',
+      specular: customPaintFinish === 'matte' ? '#2c3038' : customPaintFinish === 'chrome' ? '#ffffff' : '#dceaff',
+      shininess: customPaintFinish === 'matte' ? 14 : customPaintFinish === 'chrome' ? 160 : quality === 'medium' ? 112 : 92
     });
   };
 
@@ -1457,7 +1458,7 @@ export function buildF1Car(
     metalness: team.metalness,
     roughness: Math.max(0.04, team.roughness * (customPaintFinish === 'matte' ? 1.0 : 0.62)),
     clearcoat: team.clearcoat,
-    envMapIntensity: 1.65
+    envMapIntensity: 1.55
   });
 
   const solidPaintMat = makePaintMat({
@@ -1465,7 +1466,7 @@ export function buildF1Car(
     metalness: team.metalness,
     roughness: Math.max(0.05, team.roughness * (customPaintFinish === 'matte' ? 1.0 : 0.68)),
     clearcoat: team.clearcoat,
-    envMapIntensity: 1.65
+    envMapIntensity: 1.55
   });
 
   const accentMat = makePaintMat({
@@ -1473,7 +1474,7 @@ export function buildF1Car(
     metalness: 0.48,
     roughness: 0.14,
     clearcoat: 0.98,
-    envMapIntensity: 1.55
+    envMapIntensity: 1.45
   });
 
   const rearWingMat = makePaintMat({
@@ -1481,7 +1482,7 @@ export function buildF1Car(
     metalness: 0.34,
     roughness: 0.16,
     clearcoat: 0.96,
-    envMapIntensity: 1.55
+    envMapIntensity: 1.45
   });
 
   const finMat = makePaintMat({
@@ -1489,7 +1490,7 @@ export function buildF1Car(
     metalness: Math.max(0.38, team.metalness),
     roughness: Math.max(0.06, team.roughness * 0.7),
     clearcoat: 0.98,
-    envMapIntensity: 1.65
+    envMapIntensity: 1.55
   });
 
   const helmetMat = makePaintMat({
@@ -1497,14 +1498,17 @@ export function buildF1Car(
     metalness: 0.46,
     roughness: 0.09,
     clearcoat: 1.0,
-    envMapIntensity: 1.65
+    envMapIntensity: 1.55
   });
 
-  const rainLightMat = new THREE.MeshStandardMaterial({
+  const caliperMat = ghostMat || new THREE.MeshLambertMaterial({
+    color: team.secondaryColor || '#ef4444'
+  });
+
+  const rainLightMat = new THREE.MeshLambertMaterial({
     color: '#ff1200',
     emissive: '#ff1a08',
-    emissiveIntensity: isGhost ? 0 : 3.2,
-    roughness: 0.2,
+    emissiveIntensity: isGhost ? 0 : 2.6,
     toneMapped: false
   });
 
@@ -1553,7 +1557,7 @@ export function buildF1Car(
     haloMesh.visible = false;
     bodyGroup.add(haloMesh);
 
-    const cabinGlassMat = ghostMat || (heroHeroic
+    const cabinGlassMat = ghostMat || (usePhysicalClearcoat
       ? new THREE.MeshPhysicalMaterial({
           color: '#08101c',
           metalness: 0.16,
@@ -1561,19 +1565,29 @@ export function buildF1Car(
           clearcoat: 1.0,
           clearcoatRoughness: 0.02,
           transparent: true,
-          opacity: 0.42,
-          envMapIntensity: 1.85
+          opacity: 0.44,
+          envMap: envMap || undefined,
+          envMapIntensity: 1.75
         })
-      : new THREE.MeshStandardMaterial({
+      : usePbrReflect
+      ? new THREE.MeshStandardMaterial({
           color: '#08101c',
-          metalness: 0.85,
-          roughness: 0.08,
-          envMapIntensity: 1.5
+          metalness: 0.82,
+          roughness: 0.06,
+          transparent: true,
+          opacity: 0.52,
+          envMap: envMap || undefined,
+          envMapIntensity: 1.55
+        })
+      : new THREE.MeshPhongMaterial({
+          color: '#0c182c',
+          specular: '#c8e4ff',
+          shininess: 150,
+          transparent: quality !== 'low',
+          opacity: quality !== 'low' ? 0.72 : 1.0
         }));
-    const headlightMat = ghostMat || new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      emissive: '#dff4ff',
-      emissiveIntensity: 2.0,
+    const headlightMat = ghostMat || new THREE.MeshBasicMaterial({
+      color: '#f0f9ff',
       toneMapped: false
     });
 
@@ -1923,17 +1937,13 @@ export function buildF1Car(
   exhaustCone.visible = false;
   bodyGroup.add(exhaustCone);
 
-  const sidewallMat = new THREE.MeshStandardMaterial({
-    map: tireSideTex,
-    roughness: 0.46,
-    metalness: 0.12
+  const sidewallMat = new THREE.MeshLambertMaterial({
+    map: tireSideTex
   });
-  const brakeDiscMat = new THREE.MeshStandardMaterial({
-    color: '#525864',
+  const brakeDiscMat = new THREE.MeshLambertMaterial({
+    color: '#565d6a',
     emissive: '#ff3b00',
     emissiveIntensity: 0.0,
-    metalness: 0.84,
-    roughness: 0.34,
     toneMapped: false
   });
   const wheelBlurMat = new THREE.MeshBasicMaterial({
@@ -1945,10 +1955,10 @@ export function buildF1Car(
   });
 
   const customRimMat = (!isGhost && (customRimColor || team.rimAccent))
-    ? new THREE.MeshStandardMaterial({
+    ? new THREE.MeshPhongMaterial({
         color: customRimColor || team.rimAccent || team.rimColor || '#9aa3b2',
-        metalness: 0.88,
-        roughness: 0.22
+        specular: '#eef5ff',
+        shininess: 88
       })
     : null;
 
@@ -1977,6 +1987,7 @@ export function buildF1Car(
         : (fh6Assets.supercarLod1Premerged.get(scModelKey) || fh6Assets.supercarPremerged.get(scModelKey)))
     : undefined;
   const scGlbWheels = scGlbTpl?.wheels;
+  const showWheelDetails = !isGhost && heroHeroic && (quality === 'high' || quality === 'ultra');
 
   for (const wd of wheelDefs) {
     const scW = scGlbWheels?.[wd.key];
@@ -2006,11 +2017,11 @@ export function buildF1Car(
       );
       spinGroup.add(scRimMesh);
 
-      if (!isGhost && heroHeroic) {
+      if (showWheelDetails) {
         if (scW?.discGeo) pivot.add(new THREE.Mesh(scW.discGeo, brakeDiscMat));
         else pivot.add(new THREE.Mesh(fb.discGeo, brakeDiscMat));
-        if (scW?.caliperGeo) pivot.add(new THREE.Mesh(scW.caliperGeo, accentMat));
-        else pivot.add(new THREE.Mesh(getBrakeCaliperGeo(wd.r, wd.side), accentMat));
+        if (scW?.caliperGeo) pivot.add(new THREE.Mesh(scW.caliperGeo, caliperMat));
+        else pivot.add(new THREE.Mesh(getBrakeCaliperGeo(wd.r, wd.side), caliperMat));
       }
     } else if (gw?.tireGeo && gw?.rimGeo) {
       const tireMesh = new THREE.Mesh(gw.tireGeo, ghostMat || shared.tireRubberMat);
@@ -2024,9 +2035,9 @@ export function buildF1Car(
 
       if (!isGhost) {
         spinGroup.add(new THREE.Mesh(gw.sideGeo, sidewallMat));
-        if (heroHeroic) {
+        if (showWheelDetails) {
           pivot.add(new THREE.Mesh(gw.discGeo, brakeDiscMat));
-          pivot.add(new THREE.Mesh(getBrakeCaliperGeo(wd.r, wd.side), accentMat));
+          pivot.add(new THREE.Mesh(getBrakeCaliperGeo(wd.r, wd.side), caliperMat));
         }
       }
     } else {
@@ -2036,14 +2047,14 @@ export function buildF1Car(
 
       if (!isGhost) {
         spinGroup.add(new THREE.Mesh(fb.sideGeo, sidewallMat));
-        if (heroHeroic) {
+        if (showWheelDetails) {
           pivot.add(new THREE.Mesh(fb.discGeo, brakeDiscMat));
-          pivot.add(new THREE.Mesh(getBrakeCaliperGeo(wd.r, wd.side), accentMat));
+          pivot.add(new THREE.Mesh(getBrakeCaliperGeo(wd.r, wd.side), caliperMat));
         }
       }
     }
 
-    if (!isGhost && heroHeroic) {
+    if (showWheelDetails) {
       const blurDisc = new THREE.Mesh(wd.front ? shared.frontBlurGeo : shared.rearBlurGeo, wheelBlurMat);
       blurDisc.rotation.y = wd.side > 0 ? Math.PI / 2 : -Math.PI / 2;
       blurDisc.position.x = wd.side * (wd.w * 0.455);

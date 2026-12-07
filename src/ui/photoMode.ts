@@ -10,6 +10,7 @@ import type { TimeOfDayType } from '../core/types';
 export interface PhotoModeCallbacks {
   onTimeOfDayChange?: (tod: TimeOfDayType) => void;
   onExposureChange?: (exp: number) => void;
+  onBeforeCapture?: () => void;
   onExit: () => void;
 }
 
@@ -211,13 +212,14 @@ export class HorizonPhotoMode {
 
   public capturePNG(): void {
     try {
+      this.callbacks.onBeforeCapture?.();
       const dataUrl = this.renderer.domElement.toDataURL('image/png');
       const a = document.createElement('a');
       a.href = dataUrl;
       a.download = `apex-horizon-2.0-photo-${Date.now()}.png`;
       a.click();
     } catch {
-      // Ignore WebGL preserveDrawingBuffer restrictions if any
+      // Ignore WebGL restrictions if any
     }
   }
 }

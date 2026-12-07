@@ -116,30 +116,46 @@ async function boot() {
   const rewind = new RewindManager();
   const skillChain = new SkillChainTracker();
 
-  // Renderer configured for crisp high-FPS rendering on Low, Medium, High & Ultra
+  // Renderer configured for maximum FPS hardware swapchain presentation on Low, Medium, High & Ultra
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: false,
     powerPreference: 'high-performance',
-    preserveDrawingBuffer: true
+    preserveDrawingBuffer: false
   });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = QUALITY_CONFIG[settings.quality].shadows;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = settings.quality === 'medium' ? THREE.BasicShadowMap : THREE.PCFShadowMap;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.25, 3400);
 
-  const applyRendererQuality = () => {
+  let dynResScale = 1.0;
+  let lastGovCheckMs = performance.now();
+
+  const applyCanvasResolution = () => {
     const q = QUALITY_CONFIG[settings.quality];
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.maxDpr));
+    const userRes = THREE.MathUtils.clamp((settings.resolutionScale || 100) / 100, 0.5, 1.25);
+    const effectiveDpr = THREE.MathUtils.clamp(
+      Math.min(window.devicePixelRatio || 1, q.maxDpr) * userRes * dynResScale,
+      0.45,
+      1.35
+    );
+    renderer.setPixelRatio(effectiveDpr);
     renderer.setSize(window.innerWidth, window.innerHeight, false);
-    renderer.shadowMap.enabled = q.shadows;
-    postPipeline.rebuild(settings.quality);
     postPipeline.setSize(window.innerWidth, window.innerHeight);
-    showroom.setReflectorEnabled(q.shadows && settings.quality !== 'low');
+  };
+
+  const applyRendererQuality = (resetDyn = true) => {
+    if (resetDyn) dynResScale = 1.0;
+    const q = QUALITY_CONFIG[settings.quality];
+    renderer.shadowMap.enabled = q.shadows;
+    renderer.shadowMap.type = settings.quality === 'medium' ? THREE.BasicShadowMap : THREE.PCFShadowMap;
+    postPipeline.rebuild(settings.quality, settings.smaaEnabled);
+    showroom.applyQuality(settings.quality);
+    applyCanvasResolution();
   };
 
   const postPipeline = new PostProcessPipeline(renderer, scene, camera, settings.quality);
@@ -195,9 +211,11 @@ async function boot() {
   const getCustomBuildOpts = (team: TeamConfig, isPlayer: boolean): BuildCarOptions => {
     const upg = career.getUpgrades(team.id);
     const spec = computeEffectiveCarSpec(team, upg);
+    const useEnv = isPlayer && (settings.quality === 'high' || settings.quality === 'ultra');
     return {
       isPlayer,
       quality: settings.quality,
+      envMap: useEnv ? (getHorizonEnv() ?? null) : null,
       gameMode: settings.mode,
       customPaintColor: upg.paintColor || '',
       customPaintFinish: upg.paintFinish || 'default',
@@ -228,6 +246,9 @@ async function boot() {
     },
     onExposureChange: (exp) => {
       renderer.toneMappingExposure = exp;
+    },
+    onBeforeCapture: () => {
+      renderFrame(0.016);
     },
     onExit: () => {
       renderer.toneMappingExposure = 1.12;
@@ -368,7 +389,9 @@ async function boot() {
       weather: settings.weather,
       smashedBoards: new Set(career.profile.smashedBoardIds)
     });
-    scene.environment = getHorizonEnv() ?? null;
+    // Keep global scene.environment null so matte terrain/trees/props never execute costly CubeUV PMREM!
+    // Real HDRI reflections are attached explicitly ONLY to the hero car paint & glass on High/Ultra.
+    scene.environment = null;
 
     const team = horizonUI.getSelectedTeam();
     const upg = career.getUpgrades(team.id);
@@ -475,6 +498,7 @@ async function boot() {
 
     const trackCfg = TRACKS.find((t) => t.id === trackId) || TRACKS[0];
     activeTrack = buildTrack(trackCfg, scene, renderer, settings.weather, settings.quality, false);
+    scene.environment = null;
     vfx = new VFXManager(scene, settings.weather, settings.season || 'autumn');
 
     const playerTeam = horizonUI.getSelectedTeam();
@@ -692,7 +716,10 @@ async function boot() {
     },
     onSettingsChanged: () => {
       saveSettings(settings);
-      applyRendererQuality();
+      applyRendererQuality(true);
+      if (appState === 'menu') {
+        refreshShowroomCar(horizonUI.getSelectedTeam());
+      }
       sound.setMuted(settings.audioEnabled === false);
       sound.setMasterVolume(settings.masterVolume);
     },
@@ -936,7 +963,7 @@ async function boot() {
   let lastFrameTriangles = 0;
   const renderFrame = (dtSec: number) => {
     renderer.info.reset();
-    if (QUALITY_CONFIG[settings.quality].postProcessing) {
+    if (appState !== 'menu' && QUALITY_CONFIG[settings.quality].postProcessing) {
       postPipeline.render(dtSec);
     } else {
       renderer.render(scene, camera);
@@ -964,9 +991,11 @@ async function boot() {
       speedKmh: playerCar ? Math.round(Math.abs(playerCar.speed) * 3.6) : 0,
       onlineCount: mp.isConnected ? mp.members.length : 0
     }),
+    _internals: () => ({ renderer, scene, camera, showroom, postPipeline }),
     setQuality: (q: GameSettings['quality']) => {
       settings.quality = q;
-      applyRendererQuality();
+      applyRendererQuality(true);
+      if (appState === 'menu') refreshShowroomCar(horizonUI.getSelectedTeam());
       if (horizonUI.isVisible()) horizonUI.renderActiveTab();
     },
     setSeason: (sn: SeasonType) => {
@@ -1060,6 +1089,18 @@ async function boot() {
     fpsSmooth = frameMsSmooth > 0.1 ? 1000 / frameMsSmooth : 60;
 
     if (thumbStudioLock) return;
+
+    // Live Adaptive Dynamic Resolution Governor: automatically keeps frame rate fluid on integrated GPUs!
+    if (settings.adaptiveFpsGovernor !== false && nowMs - lastGovCheckMs > 1600) {
+      lastGovCheckMs = nowMs;
+      if (fpsSmooth < 24 && dynResScale > 0.68) {
+        dynResScale = Math.max(0.68, Number((dynResScale - 0.08).toFixed(2)));
+        applyCanvasResolution();
+      } else if (fpsSmooth > 52 && dynResScale < 1.0) {
+        dynResScale = Math.min(1.0, Number((dynResScale + 0.06).toFixed(2)));
+        applyCanvasResolution();
+      }
+    }
 
     if (appState === 'menu') {
       showroom.update(dt, nowMs);

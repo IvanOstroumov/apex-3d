@@ -149,7 +149,7 @@ export class OpenWorldTrafficManager {
     bodyGeo.translate(0, -0.35, -0.94);
     bodyGeo.rotateY(Math.PI / 2);
     bodyGeo.computeVertexNormals();
-    const bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.24, metalness: 0.65, envMapIntensity: 1.25 });
+    const bodyMat = new THREE.MeshPhongMaterial({ specular: '#dce8ff', shininess: 92 });
     this.bodyMesh = new THREE.InstancedMesh(bodyGeo, bodyMat, capacity);
 
     // Sleek sloped dark glass cabin greenhouse
@@ -169,7 +169,7 @@ export class OpenWorldTrafficManager {
     cabinGeo.translate(0, 0, -0.74);
     cabinGeo.rotateY(Math.PI / 2);
     cabinGeo.computeVertexNormals();
-    const cabinMat = new THREE.MeshStandardMaterial({ color: '#0e141f', roughness: 0.10, metalness: 0.90, envMapIntensity: 1.5 });
+    const cabinMat = new THREE.MeshPhongMaterial({ color: '#0d1626', specular: '#c8e4ff', shininess: 145 });
     this.cabinMesh = new THREE.InstancedMesh(cabinGeo, cabinMat, capacity);
 
     const headGeo = new THREE.BoxGeometry(1.56, 0.14, 0.14);

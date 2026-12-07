@@ -609,11 +609,10 @@ export function buildOpenWorldScene(params: {
     uHasSplat: { value: pbrGrass && pbrRock && pbrSand ? 1.0 : 0.0 }
   };
 
-  const terrainMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.92,
-    metalness: 0.02
+  const terrainMat = new THREE.MeshLambertMaterial({
+    vertexColors: true
   });
+  const dualOctaveSplat = quality.shadows;
 
   terrainMat.onBeforeCompile = (shader) => {
     shader.uniforms.uCloudTime = terrainUniforms.uCloudTime;
@@ -651,15 +650,15 @@ export function buildOpenWorldScene(params: {
         '#include <color_fragment>',
         `#include <color_fragment>
          if (uHasSplat > 0.5) {
-           // Dual-octave world-space UV splatting removes tiling repetition at highway speeds!
            vec2 uvNear = vOwWorldPos.xz * 0.055;
-           vec2 uvFar  = vOwWorldPos.xz * 0.011;
-           vec3 gNear = texture2D(uTexGrass, uvNear).rgb;
-           vec3 gFar  = texture2D(uTexGrass, uvFar).rgb;
-           vec3 grassDetail = mix(gNear, gFar, 0.36);
-
-           vec3 rockDetail = mix(texture2D(uTexRock, uvNear * 0.85).rgb, texture2D(uTexRock, uvFar * 0.9).rgb, 0.42);
-           vec3 sandDetail = mix(texture2D(uTexSand, uvNear * 0.75).rgb, texture2D(uTexSand, uvFar * 0.8).rgb, 0.38);
+           ${dualOctaveSplat
+             ? `vec2 uvFar  = vOwWorldPos.xz * 0.011;
+                vec3 grassDetail = mix(texture2D(uTexGrass, uvNear).rgb, texture2D(uTexGrass, uvFar).rgb, 0.36);
+                vec3 rockDetail  = mix(texture2D(uTexRock, uvNear * 0.85).rgb, texture2D(uTexRock, uvFar * 0.9).rgb, 0.42);
+                vec3 sandDetail  = mix(texture2D(uTexSand, uvNear * 0.75).rgb, texture2D(uTexSand, uvFar * 0.8).rgb, 0.38);`
+             : `vec3 grassDetail = texture2D(uTexGrass, uvNear).rgb;
+                vec3 rockDetail  = texture2D(uTexRock, uvNear * 0.85).rgb;
+                vec3 sandDetail  = texture2D(uTexSand, uvNear * 0.75).rgb;`}
 
            // Slope-based alpine cliff rock exposure + altitude rocky peaks!
            float slope = 1.0 - clamp(vOwWorldNorm.y, 0.0, 1.0);
@@ -697,7 +696,7 @@ export function buildOpenWorldScene(params: {
   const CHUNKS_PER_SIDE = 8;
   const TOTAL_SPAN = 3680;
   const CHUNK_SIZE = TOTAL_SPAN / CHUNKS_PER_SIDE;
-  const CHUNK_SEG = !quality.shadows ? 14 : quality.shadowMapSize >= 2048 ? 22 : 17;
+  const CHUNK_SEG = !quality.shadows ? 12 : quality.treeMult >= 0.85 ? 20 : quality.treeMult >= 0.6 ? 18 : 14;
 
   const paintTerrainChunks = (season: SeasonType) => {
     const pal = SEASON_PALETTES[season];
@@ -788,28 +787,25 @@ export function buildOpenWorldScene(params: {
     hPos.setY(i, -18 + frac * 285 * ridge);
   }
   hlodGeo.computeVertexNormals();
-  const hlodMat = new THREE.MeshStandardMaterial({
+  const hlodMat = new THREE.MeshLambertMaterial({
     color: '#6b7788',
     map: pbrRock?.albedo ?? null,
-    roughness: 0.96,
-    metalness: 0.02,
     side: THREE.BackSide
   });
   const hlodSkyline = new THREE.Mesh(hlodGeo, hlodMat);
   group.add(hlodSkyline);
 
   // ==================== 3. FRESNEL EMERALD LAKE (WATER ↔ FROZEN CRYSTALLINE ICE) ====================
-  const lakeMat = new THREE.MeshStandardMaterial({
+  const lakeMat = new THREE.MeshPhongMaterial({
     color: SEASON_PALETTES[curSeason].lakeColor,
-    normalMap: pbrSand?.normal ?? null,
+    normalMap: quality.shadows ? (pbrSand?.normal ?? null) : null,
     normalScale: new THREE.Vector2(0.18, 0.18),
-    roughness: SEASON_PALETTES[curSeason].lakeRoughness,
-    metalness: curSeason === 'winter' ? 0.25 : 0.72,
-    envMapIntensity: 1.65,
+    specular: '#d4f0ff',
+    shininess: curSeason === 'winter' ? 48 : 115,
     transparent: curSeason !== 'winter',
     opacity: curSeason === 'winter' ? 1.0 : 0.90
   });
-  const lakeMesh = new THREE.Mesh(new THREE.CircleGeometry(LAKE_RADIUS + 20, 56), lakeMat);
+  const lakeMesh = new THREE.Mesh(new THREE.CircleGeometry(LAKE_RADIUS + 20, 44), lakeMat);
   lakeMesh.rotation.x = -Math.PI / 2;
   lakeMesh.position.set(LAKE_CENTER_X, LAKE_WATER_Y + 0.16, LAKE_CENTER_Z);
   lakeMesh.receiveShadow = quality.shadows;
@@ -866,41 +862,53 @@ export function buildOpenWorldScene(params: {
     }
   }
 
-  const roadMaterials: Record<'asphalt' | 'dirt' | 'concrete', THREE.MeshStandardMaterial> = {
-    asphalt: new THREE.MeshStandardMaterial({
-      map: asphaltTex,
-      normalMap: pbrAsphalt?.normal ?? null,
-      normalScale: new THREE.Vector2(0.55, 0.55),
-      roughnessMap: pbrAsphalt?.orm ?? null,
-      roughness: 0.72,
-      metalness: 0.08,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2
-    }),
-    dirt: new THREE.MeshStandardMaterial({
+  const useRoadNormals = quality.shadows;
+  const roadMaterials: Record<'asphalt' | 'dirt' | 'concrete', THREE.MeshPhongMaterial | THREE.MeshLambertMaterial> = {
+    asphalt: useRoadNormals
+      ? new THREE.MeshPhongMaterial({
+          map: asphaltTex,
+          normalMap: pbrAsphalt?.normal ?? null,
+          normalScale: new THREE.Vector2(0.55, 0.55),
+          specular: '#7b8ca4',
+          shininess: 34,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2
+        })
+      : new THREE.MeshLambertMaterial({
+          map: asphaltTex,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2
+        }),
+    dirt: new THREE.MeshLambertMaterial({
       map: dirtTex,
-      normalMap: pbrSand?.normal ?? null,
-      normalScale: new THREE.Vector2(0.6, 0.6),
-      roughness: 0.94,
-      metalness: 0.02,
       side: THREE.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2
     }),
-    concrete: new THREE.MeshStandardMaterial({
-      map: concreteTex,
-      normalMap: pbrAsphalt?.normal ?? null,
-      normalScale: new THREE.Vector2(0.35, 0.35),
-      roughness: 0.76,
-      metalness: 0.06,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2
-    })
+    concrete: useRoadNormals
+      ? new THREE.MeshPhongMaterial({
+          map: concreteTex,
+          normalMap: pbrAsphalt?.normal ?? null,
+          normalScale: new THREE.Vector2(0.32, 0.32),
+          specular: '#707b8a',
+          shininess: 24,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2
+        })
+      : new THREE.MeshLambertMaterial({
+          map: concreteTex,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2
+        })
   };
 
   (['asphalt', 'dirt', 'concrete'] as const).forEach((surfKey) => {
@@ -921,7 +929,7 @@ export function buildOpenWorldScene(params: {
     curbGeo.setAttribute('position', new THREE.Float32BufferAttribute(curbBucket.pos, 3));
     curbGeo.setIndex(curbBucket.idx);
     curbGeo.computeVertexNormals();
-    const curbMat = new THREE.MeshStandardMaterial({ color: '#454c57', roughness: 0.88, metalness: 0.04 });
+    const curbMat = new THREE.MeshLambertMaterial({ color: '#454c57' });
     const curbMesh = new THREE.Mesh(curbGeo, curbMat);
     curbMesh.receiveShadow = quality.shadows;
     group.add(curbMesh);
@@ -937,11 +945,9 @@ export function buildOpenWorldScene(params: {
     const archGeo = new THREE.CylinderGeometry(14.5, 14.5, 15.6, 14, 1, true, 0, Math.PI);
     archGeo.rotateZ(Math.PI / 2);
     archGeo.rotateY(Math.PI / 2);
-    const archMat = new THREE.MeshStandardMaterial({
+    const archMat = new THREE.MeshLambertMaterial({
       color: '#414854',
       map: pbrRock?.albedo ?? null,
-      roughness: 0.86,
-      metalness: 0.08,
       side: THREE.DoubleSide
     });
     const tunnelMesh = new THREE.InstancedMesh(archGeo, archMat, tunnelSegs.length);
@@ -975,7 +981,7 @@ export function buildOpenWorldScene(params: {
   );
   if (guardSegs.length > 0) {
     const railGeo = new THREE.BoxGeometry(0.18, 0.52, 14.2);
-    const railMat = new THREE.MeshStandardMaterial({ color: '#b4bcc8', roughness: 0.42, metalness: 0.72 });
+    const railMat = new THREE.MeshLambertMaterial({ color: '#bcc4d0' });
     const guardInst = new THREE.InstancedMesh(railGeo, railMat, guardSegs.length * 2);
     let gIdx = 0;
     for (const seg of guardSegs) {
@@ -1006,7 +1012,7 @@ export function buildOpenWorldScene(params: {
   const lampHeadMat = new THREE.MeshBasicMaterial({ color: '#fff3d6' });
   if (lampSegs.length > 0) {
     const poleGeo = new THREE.CylinderGeometry(0.11, 0.16, 8.6, 6);
-    const poleMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.45, metalness: 0.72 });
+    const poleMat = new THREE.MeshLambertMaterial({ color: '#556378' });
     const poleInst = new THREE.InstancedMesh(poleGeo, poleMat, lampSegs.length);
     const headGeo = new THREE.BoxGeometry(1.8, 0.24, 0.48);
     const headInst = new THREE.InstancedMesh(headGeo, lampHeadMat, lampSegs.length);
@@ -1037,7 +1043,7 @@ export function buildOpenWorldScene(params: {
   if (alpineSegs.length > 0) {
     const chevInst = new THREE.InstancedMesh(
       new THREE.BoxGeometry(1.8, 1.8, 0.14),
-      new THREE.MeshStandardMaterial({ map: chevronTex, roughness: 0.45, metalness: 0.2 }),
+      new THREE.MeshLambertMaterial({ map: chevronTex }),
       alpineSegs.length
     );
     alpineSegs.forEach((seg, i) => {
@@ -1057,22 +1063,24 @@ export function buildOpenWorldScene(params: {
   const festivalGroup = new THREE.Group();
   const plazaTex = createFestivalPlazaTexture();
   const plaza = new THREE.Mesh(
-    new THREE.CircleGeometry(144, 56),
-    new THREE.MeshStandardMaterial({
-      map: plazaTex,
-      normalMap: pbrAsphalt?.normal ?? null,
-      normalScale: new THREE.Vector2(0.32, 0.32),
-      roughness: 0.58,
-      metalness: 0.16
-    })
+    new THREE.CircleGeometry(144, 48),
+    useRoadNormals
+      ? new THREE.MeshPhongMaterial({
+          map: plazaTex,
+          normalMap: pbrAsphalt?.normal ?? null,
+          normalScale: new THREE.Vector2(0.28, 0.28),
+          specular: '#70829a',
+          shininess: 32
+        })
+      : new THREE.MeshLambertMaterial({ map: plazaTex })
   );
   plaza.rotation.x = -Math.PI / 2;
   plaza.position.set(0, 2.22, 0);
   plaza.receiveShadow = quality.shadows;
   festivalGroup.add(plaza);
 
-  const archSteelMat = new THREE.MeshStandardMaterial({ color: '#1b202b', roughness: 0.32, metalness: 0.72 });
-  const chromeSteelMat = new THREE.MeshStandardMaterial({ color: '#d8e0ec', roughness: 0.28, metalness: 0.78 });
+  const archSteelMat = new THREE.MeshLambertMaterial({ color: '#222836' });
+  const chromeSteelMat = new THREE.MeshPhongMaterial({ color: '#d8e0ec', specular: '#ffffff', shininess: 85 });
   const neonPinkMat = new THREE.MeshBasicMaterial({ color: '#ff1464' });
   const neonGoldMat = new THREE.MeshBasicMaterial({ color: '#ffb703' });
   const bannerTex = createFestivalBannerTexture();
@@ -1107,19 +1115,19 @@ export function buildOpenWorldScene(params: {
   // Detailed Rotating 56m Festival Ferris Wheel at (-68, 2, 58) — GPU Instanced
   const ferrisWheel = new THREE.Group();
   ferrisWheel.position.set(-68, 32, 58);
-  const fwRimOuter = new THREE.Mesh(new THREE.TorusGeometry(26, 0.65, 10, 44), chromeSteelMat);
-  const fwRimInner = new THREE.Mesh(new THREE.TorusGeometry(23.5, 0.35, 8, 40), archSteelMat);
-  const fwNeonRing = new THREE.Mesh(new THREE.TorusGeometry(24.8, 0.22, 8, 40), neonPinkMat);
-  const fwHub = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 2.2, 18), archSteelMat);
+  const fwRimOuter = new THREE.Mesh(new THREE.TorusGeometry(26, 0.65, 8, 36), chromeSteelMat);
+  const fwRimInner = new THREE.Mesh(new THREE.TorusGeometry(23.5, 0.35, 6, 32), archSteelMat);
+  const fwNeonRing = new THREE.Mesh(new THREE.TorusGeometry(24.8, 0.22, 6, 32), neonPinkMat);
+  const fwHub = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 2.2, 16), archSteelMat);
   fwHub.rotation.x = Math.PI / 2;
-  const fwHubGlow = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 2.45, 18), neonGoldMat);
+  const fwHubGlow = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 2.45, 16), neonGoldMat);
   fwHubGlow.rotation.x = Math.PI / 2;
   ferrisWheel.add(fwRimOuter, fwRimInner, fwNeonRing, fwHub, fwHubGlow);
 
   const spokeMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.16, 52, 6), chromeSteelMat, 16);
   const gondolaMesh = new THREE.InstancedMesh(
     new THREE.BoxGeometry(2.5, 2.1, 2.1),
-    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.25, metalness: 0.5 }),
+    new THREE.MeshLambertMaterial({ color: '#ffffff' }),
     16
   );
   const fwColors = ['#ff1464', '#ffb703', '#00d4ff', '#f8fafc'];
@@ -1216,20 +1224,14 @@ export function buildOpenWorldScene(params: {
   // ==================== 7. AIRPORT DRAG STRIP + CORRUGATED HANGARS + NHRA CHRISTMAS TREE ====================
   const airportGroup = new THREE.Group();
   const hangarTex = createCorrugatedHangarTexture();
-  const hangarWallMat = new THREE.MeshStandardMaterial({
-    map: hangarTex,
-    roughness: 0.48,
-    metalness: 0.56
+  const hangarWallMat = new THREE.MeshLambertMaterial({
+    map: hangarTex
   });
-  const hangarRoofMat = new THREE.MeshStandardMaterial({
-    color: '#7c8796',
-    normalMap: pbrAsphalt?.normal ?? null,
-    normalScale: new THREE.Vector2(0.25, 0.25),
-    roughness: 0.46,
-    metalness: 0.62
+  const hangarRoofMat = new THREE.MeshLambertMaterial({
+    color: '#828e9e'
   });
   const hangarBodyInst = new THREE.InstancedMesh(new THREE.BoxGeometry(44, 15, 56), hangarWallMat, 3);
-  const hangarRoofGeo = new THREE.CylinderGeometry(22, 22, 56, 16, 1, false, -Math.PI / 2, Math.PI);
+  const hangarRoofGeo = new THREE.CylinderGeometry(22, 22, 56, 14, 1, false, -Math.PI / 2, Math.PI);
   hangarRoofGeo.rotateX(-Math.PI / 2);
   const hangarRoofInst = new THREE.InstancedMesh(hangarRoofGeo, hangarRoofMat, 3);
   for (let i = 0; i < 3; i++) {
@@ -1253,7 +1255,7 @@ export function buildOpenWorldScene(params: {
   atcStem.position.set(828, 19, -370);
   const atcCab = new THREE.Mesh(
     new THREE.CylinderGeometry(7.5, 5.6, 6.8, 12),
-    new THREE.MeshStandardMaterial({ color: '#0f1f30', roughness: 0.12, metalness: 0.88, envMapIntensity: 1.8 })
+    new THREE.MeshPhongMaterial({ color: '#102236', specular: '#c0e4ff', shininess: 140 })
   );
   atcCab.position.set(828, 38.2, -370);
   const atcCap = new THREE.Mesh(new THREE.CylinderGeometry(8.2, 7.6, 1.2, 12), archSteelMat);
@@ -1332,12 +1334,7 @@ export function buildOpenWorldScene(params: {
   // ==================== 8. INDUSTRIAL PORT CONTAINERS & HARBOR CRANES ====================
   const portGroup = new THREE.Group();
   const containerGeo = new THREE.BoxGeometry(12.2, 2.9, 2.6);
-  const containerMat = new THREE.MeshStandardMaterial({
-    normalMap: pbrAsphalt?.normal ?? null,
-    normalScale: new THREE.Vector2(0.25, 0.25),
-    roughness: 0.56,
-    metalness: 0.38
-  });
+  const containerMat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
   const containerMesh = new THREE.InstancedMesh(containerGeo, containerMat, 96);
   const contColors = ['#be123c', '#0369a1', '#d97706', '#15803d', '#334155', '#c2410c'];
   let cIdx = 0;
@@ -1366,7 +1363,7 @@ export function buildOpenWorldScene(params: {
   if (containerMesh.instanceColor) containerMesh.instanceColor.needsUpdate = true;
   portGroup.add(containerMesh);
 
-  const craneMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.42, metalness: 0.58 });
+  const craneMat = new THREE.MeshLambertMaterial({ color: '#dc2626' });
   for (const cz of [-740, -1040]) {
     const tower = new THREE.Mesh(new THREE.BoxGeometry(5, 38, 5), craneMat);
     tower.position.set(1080, 20.6, cz);
@@ -1377,7 +1374,7 @@ export function buildOpenWorldScene(params: {
   group.add(portGroup);
 
   // ==================== 9. PHOTOREALISTIC MULTI-BRANCH 3D FORESTS + BILLBOARD IMPOSTORS + ROCK BOULDERS ====================
-  const totalNearTrees = quality.treeMult > 0.7 ? 420 : quality.treeMult > 0.45 ? 280 : 150;
+  const totalNearTrees = quality.treeMult > 0.7 ? 380 : quality.treeMult > 0.4 ? 220 : 65;
   const decidCap = Math.round(totalNearTrees * 0.55);
   const pineCap = totalNearTrees - decidCap;
   const farBillboardCap = quality.treeMult > 0.45 ? 460 : 260;
@@ -1575,13 +1572,9 @@ export function buildOpenWorldScene(params: {
 
   // Instanced 3D Sculpted Rocky Cliff Boulders (from scenery_nature.glb!) along Alpine Pass & Lake Shore
   if (fh6Assets.cliffBoulderA) {
-    const rockCount = quality.treeMult > 0.45 ? 110 : 60;
-    const rockMat = new THREE.MeshStandardMaterial({
-      map: pbrRock?.albedo ?? null,
-      normalMap: pbrRock?.normal ?? null,
-      normalScale: new THREE.Vector2(0.7, 0.7),
-      roughness: 0.90,
-      metalness: 0.04
+    const rockCount = quality.treeMult > 0.5 ? 100 : quality.treeMult > 0.3 ? 55 : 24;
+    const rockMat = new THREE.MeshLambertMaterial({
+      map: pbrRock?.albedo ?? null
     });
     const boulderInst = new THREE.InstancedMesh(fh6Assets.cliffBoulderA, rockMat, rockCount);
     let bPlaced = 0;
@@ -1615,11 +1608,8 @@ export function buildOpenWorldScene(params: {
   }
 
   // ==================== 10. 3D DANGER SIGN JUMP RAMPS ====================
-  const rampMat = new THREE.MeshStandardMaterial({
-    color: '#d97706',
-    normalMap: pbrAsphalt?.normal ?? null,
-    roughness: 0.48,
-    metalness: 0.35
+  const rampMat = new THREE.MeshLambertMaterial({
+    color: '#d97706'
   });
   const rampStripeMat = new THREE.MeshBasicMaterial({ color: '#ff1464' });
   for (const r of network.ramps) {
@@ -1745,14 +1735,14 @@ export function buildOpenWorldScene(params: {
   const bfCount = Math.max(1, network.barnFinds.length);
   const barnBodiesMesh = new THREE.InstancedMesh(
     new THREE.BoxGeometry(10.5, 6.2, 13.5),
-    new THREE.MeshStandardMaterial({ map: pbrBark?.albedo ?? null, color: '#7a4b32', roughness: 0.92 }),
+    new THREE.MeshLambertMaterial({ map: pbrBark?.albedo ?? null, color: '#7a4b32' }),
     bfCount
   );
   const barnRoofGeo = new THREE.ConeGeometry(8.8, 4.2, 4);
   barnRoofGeo.rotateY(Math.PI / 4);
   const barnRoofsMesh = new THREE.InstancedMesh(
     barnRoofGeo,
-    new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.68, metalness: 0.42 }),
+    new THREE.MeshLambertMaterial({ color: '#475569' }),
     bfCount
   );
   const barnGlowsMesh = new THREE.InstancedMesh(
@@ -1943,13 +1933,14 @@ export function buildOpenWorldScene(params: {
     hlodMat.color.copy(pal.alpineTint).lerp(fog, 0.42);
 
     lakeMat.color.copy(pal.lakeColor);
-    lakeMat.roughness = pal.lakeRoughness;
-    lakeMat.metalness = season === 'winter' ? 0.28 : 0.72;
+    lakeMat.shininess = season === 'winter' ? 48 : 118;
     lakeMat.transparent = season !== 'winter';
     lakeMat.opacity = season === 'winter' ? 1.0 : 0.90;
     lakeMat.needsUpdate = true;
 
-    roadMaterials.asphalt.roughness = weather === 'rain' ? 0.22 : season === 'spring' ? 0.46 : 0.70;
+    if (roadMaterials.asphalt instanceof THREE.MeshPhongMaterial) {
+      roadMaterials.asphalt.shininess = weather === 'rain' ? 110 : season === 'spring' ? 56 : 34;
+    }
   };
 
   applyAtmosphere(curSeason, curTod, curWeather);

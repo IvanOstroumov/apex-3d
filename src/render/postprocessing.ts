@@ -139,12 +139,12 @@ export class PostProcessPipeline {
     if (cfg.bloom) {
       this.bloomEffect = new BloomEffect({
         mipmapBlur: true,
-        levels: 4,
+        levels: 2,
         resolutionScale: 0.25,
         luminanceThreshold: isUltra ? 0.84 : 0.86,
-        luminanceSmoothing: 0.20,
-        intensity: isUltra ? 0.38 : 0.34,
-        radius: isUltra ? 0.48 : 0.45
+        luminanceSmoothing: 0.22,
+        intensity: isUltra ? 0.36 : 0.32,
+        radius: isUltra ? 0.46 : 0.42
       });
       mainEffects.push(this.bloomEffect);
     } else {
