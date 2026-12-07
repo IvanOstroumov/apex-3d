@@ -1411,3 +1411,85 @@ button:disabled {
   .fh4-map-body { grid-template-columns: 1fr; }
   .fh4-map-inspector { max-height: 220px; }
 }
+
+/* ==================== LIVE GPU DIAGNOSTIC & SOFTWARE FALLBACK BANNER ==================== */
+.fh4-gpu-warn-bar {
+  position: relative;
+  z-index: 60;
+  margin: 10px 26px 0;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: rgba(24, 16, 8, 0.94);
+  border: 1px solid rgba(245, 158, 11, 0.72);
+  border-left: 4px solid #f59e0b;
+  color: #fef3c7;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+.fh4-gpu-warn-bar strong {
+  color: #fbbf24;
+  letter-spacing: 0.04em;
+}
+.fh4-gpu-warn-bar code {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+}
+.fh4-gpu-warn-close {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #fef3c7;
+  font-weight: 900;
+  cursor: pointer;
+}
+.fh4-gpu-warn-close:hover {
+  background: rgba(245, 158, 11, 0.28);
+}
+.fh4-gpu-chip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.fh4-gpu-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 5px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(34, 197, 94, 0.55);
+  color: #86efac;
+}
+.fh4-gpu-pill.warn {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.72);
+  color: #fde68a;
+}
+.fh4-menu-fps-pill {
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #38bdf8;
+  font-size: 0.68rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+

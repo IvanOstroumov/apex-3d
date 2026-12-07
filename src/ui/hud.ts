@@ -109,9 +109,18 @@ export class HorizonHUD {
   private lastMiniDrawMs = 0;
   private lastTachDrawMs = 0;
   private lastGpTowerMs = 0;
+  private lastFpsDrawMs = 0;
   private toastTimer = 0;
   private lastSpeedDisp = -1;
   private lastGearDisp = '';
+  private lastSurfaceDisp = '';
+  private lastUnitDisp = '';
+  private lastCrDisp = '';
+  private lastRadioDisp = '';
+  private lastBiomeDisp = '';
+  private lastPortalKey = '';
+  private lastH2hKey = '';
+  private lastEventHtml = '';
 
   constructor() {
     this.root = document.getElementById('fh4-hud-overlay')!;
@@ -272,7 +281,11 @@ export class HorizonHUD {
       this.lastSpeedDisp = dispSpd;
       this.speedEl.textContent = String(dispSpd);
     }
-    this.unitEl.textContent = settings.speedUnits === 'mph' ? 'MPH' : 'KM/H';
+    const unitStr = settings.speedUnits === 'mph' ? 'MPH' : 'KM/H';
+    if (unitStr !== this.lastUnitDisp) {
+      this.lastUnitDisp = unitStr;
+      this.unitEl.textContent = unitStr;
+    }
 
     const gStr = player.gear === -1 ? 'R' : player.gear === 0 ? 'N' : String(player.gear);
     if (gStr !== this.lastGearDisp) {
@@ -280,7 +293,11 @@ export class HorizonHUD {
       this.gearEl.textContent = gStr;
     }
 
-    this.surfaceEl.textContent = SURFACE_LABELS[player.surfaceType || 'asphalt'] || 'ASFALTO';
+    const surfStr = SURFACE_LABELS[player.surfaceType || 'asphalt'] || 'ASFALTO';
+    if (surfStr !== this.lastSurfaceDisp) {
+      this.lastSurfaceDisp = surfStr;
+      this.surfaceEl.textContent = surfStr;
+    }
     this.boostFillEl.style.width = `${Math.max(0, Math.min(100, player.ersEnergy)).toFixed(0)}%`;
 
     if (player.isDrifting && (player.driftAngleDeg ?? 0) > 8) {
@@ -290,13 +307,22 @@ export class HorizonHUD {
       this.driftPillEl.classList.add('hidden');
     }
 
+    const now = performance.now();
     this.fpsEl.classList.toggle('hidden', !settings.showFps);
-    if (settings.showFps) {
+    if (settings.showFps && now - this.lastFpsDrawMs > 180) {
+      this.lastFpsDrawMs = now;
       this.fpsEl.textContent = `${Math.round(fps)} FPS · ${frameMs.toFixed(1)}ms`;
     }
 
-    this.crMiniEl.textContent = `LV ${level} · ${credits.toLocaleString()} CR`;
-    this.radioEl.textContent = radioLabel;
+    const crStr = `LV ${level} · ${credits.toLocaleString()} CR`;
+    if (crStr !== this.lastCrDisp) {
+      this.lastCrDisp = crStr;
+      this.crMiniEl.textContent = crStr;
+    }
+    if (radioLabel !== this.lastRadioDisp) {
+      this.lastRadioDisp = radioLabel;
+      this.radioEl.textContent = radioLabel;
+    }
 
     if (roomCode) {
       this.convoyPillEl.textContent = `HORIZON LIFE · ${onlineCount} ONLINE · ${roomCode}`;
@@ -317,7 +343,7 @@ export class HorizonHUD {
       this.skillWrapEl.classList.add('hidden');
     }
 
-    // Active Event Box (Drag Tree / Drift Zone / Hillclimb / H2H)
+    // Active Event Box (dirty-checked so innerHTML NEVER rebuilds identically 60x/sec!)
     if (activeEvent && activeEvent.active) {
       this.eventBoxEl.classList.remove('hidden');
       this.eventBoxEl.style.borderTopColor = activeEvent.accentColor;
@@ -334,7 +360,7 @@ export class HorizonHUD {
           </div>
         `;
       }
-      this.eventBoxEl.innerHTML = `
+      const evHtml = `
         <div class="fh4-ev-hud-head">
           <span>${activeEvent.subtitle}</span>
           <strong>${activeEvent.title}</strong>
@@ -346,35 +372,47 @@ export class HorizonHUD {
         </div>
         <div class="fh4-ev-hud-prog">${activeEvent.progressText}</div>
       `;
-    } else {
+      if (evHtml !== this.lastEventHtml) {
+        this.lastEventHtml = evHtml;
+        this.eventBoxEl.innerHTML = evHtml;
+      }
+    } else if (this.lastEventHtml !== '') {
+      this.lastEventHtml = '';
       this.eventBoxEl.classList.add('hidden');
     }
 
-    // Event Portal Prompt
+    // Event Portal Prompt (dirty-checked!)
     if (nearbyPortal && !activeEvent?.active) {
+      if (this.lastPortalKey !== nearbyPortal.id) {
+        this.lastPortalKey = nearbyPortal.id;
+        this.portalPromptEl.innerHTML = `
+          <span class="fh4-keycap">INVIO</span>
+          <div>
+            <strong>${nearbyPortal.name}</strong>
+            <span>${nearbyPortal.subtitle}</span>
+          </div>
+        `;
+      }
       this.portalPromptEl.classList.remove('hidden');
-      this.portalPromptEl.innerHTML = `
-        <span class="fh4-keycap">INVIO</span>
-        <div>
-          <strong>${nearbyPortal.name}</strong>
-          <span>${nearbyPortal.subtitle}</span>
-        </div>
-      `;
-    } else {
+    } else if (this.lastPortalKey !== '') {
+      this.lastPortalKey = '';
       this.portalPromptEl.classList.add('hidden');
     }
 
-    // Head-to-Head Prompt
+    // Head-to-Head Prompt (dirty-checked!)
     if (nearbyRivalName && !activeEvent?.active) {
+      if (this.lastH2hKey !== nearbyRivalName) {
+        this.lastH2hKey = nearbyRivalName;
+        this.h2hPromptEl.innerHTML = `<span class="fh4-keycap">X</span> SFIDA TESTA A TESTA VS <strong>${nearbyRivalName}</strong>`;
+      }
       this.h2hPromptEl.classList.remove('hidden');
-      this.h2hPromptEl.innerHTML = `<span class="fh4-keycap">X</span> SFIDA TESTA A TESTA VS <strong>${nearbyRivalName}</strong>`;
-    } else {
+    } else if (this.lastH2hKey !== '') {
+      this.lastH2hKey = '';
       this.h2hPromptEl.classList.add('hidden');
     }
 
-    // Throttled 30Hz Forza Tachometer Arc redraw
-    const now = performance.now();
-    if (now - this.lastTachDrawMs > 32) {
+    // Throttled 24Hz Forza Tachometer Arc redraw
+    if (now - this.lastTachDrawMs > 40) {
       this.lastTachDrawMs = now;
       this._drawTachometer(player.rpm, player.team.physics.maxRpm ?? 9000, player.throttleInput, player.brakeInput);
     }
@@ -389,10 +427,14 @@ export class HorizonHUD {
   }): void {
     const { player, network, season, gpsRoute, onlinePlayers } = params;
     const biome = getBiomeAt(player.pos.x, player.pos.z);
-    this.biomeEl.textContent = `${BIOME_LABELS[biome] || 'HORIZON VALLEY'} · ${SEASON_LABELS[season]}`;
+    const biomeStr = `${BIOME_LABELS[biome] || 'HORIZON VALLEY'} · ${SEASON_LABELS[season]}`;
+    if (biomeStr !== this.lastBiomeDisp) {
+      this.lastBiomeDisp = biomeStr;
+      this.biomeEl.textContent = biomeStr;
+    }
 
     const now = performance.now();
-    if (now - this.lastMiniDrawMs < 50) return; // Smooth 20Hz minimap
+    if (now - this.lastMiniDrawMs < 55) return; // Smooth ~18Hz minimap
     this.lastMiniDrawMs = now;
 
     const ctx = this.miniCtx;
@@ -425,18 +467,32 @@ export class HorizonHUD {
       ctx.fill();
     }
 
-    // Roads within local range
+    // Batched Roads within local range (2 canvas stroke() calls total instead of ~400!)
     ctx.lineCap = 'round';
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 4.2;
+    ctx.beginPath();
+    let hasDirt = false;
     for (let i = 0; i < network.segments.length; i++) {
       const seg = network.segments[i];
       if (Math.abs(seg.x0 - player.pos.x) > 480 || Math.abs(seg.z0 - player.pos.z) > 480) continue;
-      const [x0, y0] = toLocal(seg.x0, seg.z0);
-      const [x1, y1] = toLocal(seg.x1, seg.z1);
-      ctx.strokeStyle = seg.surface === 'dirt' ? '#b07d44' : '#94a3b8';
-      ctx.lineWidth = Math.max(2.2, seg.halfWidth * scale * 1.6);
+      if (seg.surface === 'dirt') { hasDirt = true; continue; }
+      ctx.moveTo((seg.x0 - player.pos.x) * scale, -(seg.z0 - player.pos.z) * scale);
+      ctx.lineTo((seg.x1 - player.pos.x) * scale, -(seg.z1 - player.pos.z) * scale);
+    }
+    ctx.stroke();
+
+    if (hasDirt) {
+      ctx.strokeStyle = '#b07d44';
+      ctx.lineWidth = 3.2;
       ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
+      for (let i = 0; i < network.segments.length; i++) {
+        const seg = network.segments[i];
+        if (seg.surface !== 'dirt') continue;
+        if (Math.abs(seg.x0 - player.pos.x) > 480 || Math.abs(seg.z0 - player.pos.z) > 480) continue;
+        ctx.moveTo((seg.x0 - player.pos.x) * scale, -(seg.z0 - player.pos.z) * scale);
+        ctx.lineTo((seg.x1 - player.pos.x) * scale, -(seg.z1 - player.pos.z) * scale);
+      }
       ctx.stroke();
     }
 

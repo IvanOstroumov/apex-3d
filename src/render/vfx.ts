@@ -317,16 +317,18 @@ export class VFXManager {
   private seasonPositions: Float32Array | null = null;
   private seasonMode: SeasonType = 'autumn';
   private seasonClock = 0;
+  private ambientParticlesEnabled = true;
 
   private _backDir = new THREE.Vector3();
   private _wheelPos = new THREE.Vector3();
   private _tmpColor = new THREE.Color();
 
-  constructor(scene: THREE.Scene, weather: WeatherType, season: SeasonType = 'autumn') {
+  constructor(scene: THREE.Scene, weather: WeatherType, season: SeasonType = 'autumn', ambientParticlesEnabled = true) {
     this.sparkTex = createSparkEmberTexture();
     this.cloudTex = createVolumetricCloudTexture();
     this.shardTex = createDebrisShardTexture();
     this.seasonMode = season;
+    this.ambientParticlesEnabled = ambientParticlesEnabled;
 
     this.sparks = new ParticlePool(1100, this.sparkTex, {
       size: 0.48,
@@ -365,7 +367,7 @@ export class VFXManager {
     );
 
     if (weather === 'rain') {
-      const rainCount = 1200;
+      const rainCount = ambientParticlesEnabled ? 1200 : 420;
       this.rainPositions = new Float32Array(rainCount * 3);
       for (let i = 0; i < rainCount; i++) {
         this.rainPositions[i * 3] = (Math.random() - 0.5) * 90;
@@ -399,7 +401,7 @@ export class VFXManager {
       this.seasonPositions = null;
     }
     this.seasonMode = season;
-    if (season === 'summer') return;
+    if (season === 'summer' || !this.ambientParticlesEnabled) return;
 
     const count = season === 'winter' ? 750 : 280;
     this.seasonPositions = new Float32Array(count * 3);

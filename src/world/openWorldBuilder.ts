@@ -485,8 +485,14 @@ export function buildOpenWorldScene(params: {
   timeOfDay: TimeOfDayType;
   weather: WeatherType;
   smashedBoards?: Set<string>;
+  envMap?: THREE.Texture | null;
+  isSoftwareRenderer?: boolean;
 }): OpenWorldSceneHandle {
-  const { scene, network, quality, season: initSeason, timeOfDay: initTod, weather: initWeather, smashedBoards } = params;
+  const {
+    scene, network, quality, season: initSeason, timeOfDay: initTod, weather: initWeather,
+    smashedBoards, envMap = null, isSoftwareRenderer = false
+  } = params;
+  const useGpuPbr = !isSoftwareRenderer && quality.shadows && Boolean(envMap);
   const group = new THREE.Group();
   let curSeason: SeasonType = initSeason;
   let curTod: TimeOfDayType = initTod;
@@ -796,16 +802,28 @@ export function buildOpenWorldScene(params: {
   group.add(hlodSkyline);
 
   // ==================== 3. FRESNEL EMERALD LAKE (WATER ↔ FROZEN CRYSTALLINE ICE) ====================
-  const lakeMat = new THREE.MeshPhongMaterial({
-    color: SEASON_PALETTES[curSeason].lakeColor,
-    normalMap: quality.shadows ? (pbrSand?.normal ?? null) : null,
-    normalScale: new THREE.Vector2(0.18, 0.18),
-    specular: '#d4f0ff',
-    shininess: curSeason === 'winter' ? 48 : 115,
-    transparent: curSeason !== 'winter',
-    opacity: curSeason === 'winter' ? 1.0 : 0.90
-  });
-  const lakeMesh = new THREE.Mesh(new THREE.CircleGeometry(LAKE_RADIUS + 20, 44), lakeMat);
+  const lakeMat: THREE.MeshStandardMaterial | THREE.MeshPhongMaterial = useGpuPbr
+    ? new THREE.MeshStandardMaterial({
+        color: SEASON_PALETTES[curSeason].lakeColor,
+        normalMap: pbrSand?.normal ?? null,
+        normalScale: new THREE.Vector2(0.22, 0.22),
+        roughness: SEASON_PALETTES[curSeason].lakeRoughness,
+        metalness: curSeason === 'winter' ? 0.28 : 0.76,
+        envMap: envMap!,
+        envMapIntensity: 1.7,
+        transparent: curSeason !== 'winter',
+        opacity: curSeason === 'winter' ? 1.0 : 0.90
+      })
+    : new THREE.MeshPhongMaterial({
+        color: SEASON_PALETTES[curSeason].lakeColor,
+        normalMap: quality.shadows ? (pbrSand?.normal ?? null) : null,
+        normalScale: new THREE.Vector2(0.18, 0.18),
+        specular: '#d4f0ff',
+        shininess: curSeason === 'winter' ? 48 : 115,
+        transparent: curSeason !== 'winter',
+        opacity: curSeason === 'winter' ? 1.0 : 0.90
+      });
+  const lakeMesh = new THREE.Mesh(new THREE.CircleGeometry(LAKE_RADIUS + 20, 48), lakeMat);
   lakeMesh.rotation.x = -Math.PI / 2;
   lakeMesh.position.set(LAKE_CENTER_X, LAKE_WATER_Y + 0.16, LAKE_CENTER_Z);
   lakeMesh.receiveShadow = quality.shadows;
@@ -862,15 +880,30 @@ export function buildOpenWorldScene(params: {
     }
   }
 
-  const useRoadNormals = quality.shadows;
-  const roadMaterials: Record<'asphalt' | 'dirt' | 'concrete', THREE.MeshPhongMaterial | THREE.MeshLambertMaterial> = {
-    asphalt: useRoadNormals
+  const useRoadNormals = quality.shadows && !isSoftwareRenderer;
+  const roadMaterials: Record<'asphalt' | 'dirt' | 'concrete', THREE.MeshStandardMaterial | THREE.MeshPhongMaterial | THREE.MeshLambertMaterial> = {
+    asphalt: useGpuPbr
+      ? new THREE.MeshStandardMaterial({
+          map: asphaltTex,
+          normalMap: pbrAsphalt?.normal ?? null,
+          normalScale: new THREE.Vector2(0.62, 0.62),
+          roughnessMap: pbrAsphalt?.orm ?? null,
+          roughness: 0.56,
+          metalness: 0.14,
+          envMap: envMap!,
+          envMapIntensity: 1.15,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2
+        })
+      : useRoadNormals
       ? new THREE.MeshPhongMaterial({
           map: asphaltTex,
           normalMap: pbrAsphalt?.normal ?? null,
           normalScale: new THREE.Vector2(0.55, 0.55),
           specular: '#7b8ca4',
-          shininess: 34,
+          shininess: 38,
           side: THREE.DoubleSide,
           polygonOffset: true,
           polygonOffsetFactor: -2,
@@ -890,7 +923,21 @@ export function buildOpenWorldScene(params: {
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2
     }),
-    concrete: useRoadNormals
+    concrete: useGpuPbr
+      ? new THREE.MeshStandardMaterial({
+          map: concreteTex,
+          normalMap: pbrAsphalt?.normal ?? null,
+          normalScale: new THREE.Vector2(0.35, 0.35),
+          roughness: 0.68,
+          metalness: 0.10,
+          envMap: envMap!,
+          envMapIntensity: 0.95,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2
+        })
+      : useRoadNormals
       ? new THREE.MeshPhongMaterial({
           map: concreteTex,
           normalMap: pbrAsphalt?.normal ?? null,
@@ -1063,8 +1110,18 @@ export function buildOpenWorldScene(params: {
   const festivalGroup = new THREE.Group();
   const plazaTex = createFestivalPlazaTexture();
   const plaza = new THREE.Mesh(
-    new THREE.CircleGeometry(144, 48),
-    useRoadNormals
+    new THREE.CircleGeometry(144, 52),
+    useGpuPbr
+      ? new THREE.MeshStandardMaterial({
+          map: plazaTex,
+          normalMap: pbrAsphalt?.normal ?? null,
+          normalScale: new THREE.Vector2(0.32, 0.32),
+          roughness: 0.44,
+          metalness: 0.22,
+          envMap: envMap!,
+          envMapIntensity: 1.1
+        })
+      : useRoadNormals
       ? new THREE.MeshPhongMaterial({
           map: plazaTex,
           normalMap: pbrAsphalt?.normal ?? null,
@@ -1079,8 +1136,10 @@ export function buildOpenWorldScene(params: {
   plaza.receiveShadow = quality.shadows;
   festivalGroup.add(plaza);
 
-  const archSteelMat = new THREE.MeshLambertMaterial({ color: '#222836' });
-  const chromeSteelMat = new THREE.MeshPhongMaterial({ color: '#d8e0ec', specular: '#ffffff', shininess: 85 });
+  const archSteelMat = new THREE.MeshLambertMaterial({ color: '#3b4659' });
+  const chromeSteelMat = useGpuPbr
+    ? new THREE.MeshStandardMaterial({ color: '#dce4f0', roughness: 0.24, metalness: 0.84, envMap: envMap!, envMapIntensity: 1.35 })
+    : new THREE.MeshPhongMaterial({ color: '#d8e0ec', specular: '#ffffff', shininess: 85 });
   const neonPinkMat = new THREE.MeshBasicMaterial({ color: '#ff1464' });
   const neonGoldMat = new THREE.MeshBasicMaterial({ color: '#ffb703' });
   const bannerTex = createFestivalBannerTexture();
@@ -1480,6 +1539,46 @@ export function buildOpenWorldScene(params: {
   let bbPlaced = 0;
   let attempts = 0;
 
+  // First pass: scenic roadside tree corridors framing highways, Lake Loop & Alpine Pass!
+  const corridorTarget = Math.min(Math.floor(totalNearTrees * 0.45), 240);
+  const segCount = network.segments.length;
+  for (let i = 0; i < segCount && (decidPlaced + pinePlaced) < corridorTarget; i += Math.max(1, Math.floor(segCount / corridorTarget))) {
+    const seg = network.segments[i];
+    if (seg.biome === 'airport' || seg.biome === 'festival') continue;
+    const rx = -seg.dirZ;
+    const rz = seg.dirX;
+    for (const side of [-1, 1]) {
+      if ((decidPlaced + pinePlaced) >= corridorTarget) break;
+      const seed = (i * 19.3 + side * 7.1);
+      const offset = seg.halfWidth + 8.5 + Math.abs(Math.sin(seed)) * 13.0;
+      const tx = (seg.x0 + seg.x1) * 0.5 + rx * side * offset;
+      const tz = (seg.z0 + seg.z1) * 0.5 + rz * side * offset;
+      if (Math.hypot(tx, tz) < 172) continue;
+      if (tx > 580 && tx < 960 && Math.abs(tz) < 520) continue;
+      if (tx > 320 && tx < 1090 && tz < -560 && tz > -1200) continue;
+      if (Math.hypot(tx - LAKE_CENTER_X, tz - LAKE_CENTER_Z) < LAKE_RADIUS + 20) continue;
+      if (network.findNearestRoad(tx, tz).dist < seg.halfWidth + 6.5) continue;
+
+      const ty = network.getGroundHeight(tx, tz, 'autumn');
+      const isAlpine = ty > 24 || getBiomeAt(tx, tz) === 'alpine';
+      const scl = 0.96 + Math.abs(Math.sin(seed * 2.7)) * 0.62;
+      propDummy.position.set(tx, ty - 0.35, tz);
+      propDummy.rotation.set(0, seed % 6.28, 0);
+      propDummy.scale.set(scl, scl, scl);
+      propDummy.updateMatrix();
+      if ((isAlpine || decidPlaced >= decidCap) && pinePlaced < pineCap) {
+        pineTrunkInst.setMatrixAt(pinePlaced, propDummy.matrix);
+        pineCanopyInst.setMatrixAt(pinePlaced, propDummy.matrix);
+        pinePlaced++;
+      } else if (decidPlaced < decidCap) {
+        decidTrunkInst.setMatrixAt(decidPlaced, propDummy.matrix);
+        decidCanopyInst.setMatrixAt(decidPlaced, propDummy.matrix);
+        decidSeeds.push(decidPlaced % 3);
+        decidPlaced++;
+      }
+    }
+  }
+
   while ((decidPlaced < decidCap || pinePlaced < pineCap) && attempts < totalNearTrees * 8) {
     attempts++;
     const seed = attempts * 17.317;
@@ -1550,6 +1649,69 @@ export function buildOpenWorldScene(params: {
   pineCanopyInst.instanceMatrix.needsUpdate = true;
   farBillboardInst.instanceMatrix.needsUpdate = true;
 
+  // Lush Roadside 3D Swaying Wild Grass Clumps (1 single GPU instanced draw call on real GPUs!)
+  let wildGrassMat: THREE.MeshLambertMaterial | null = null;
+  if (!isSoftwareRenderer && quality.shadows && fh6Assets.wildGrassClump) {
+    const grassCap = quality.treeMult > 0.7 ? 2400 : 1200;
+    wildGrassMat = new THREE.MeshLambertMaterial({
+      color: '#d8e8a8',
+      vertexColors: true,
+      side: THREE.DoubleSide
+    });
+    if (quality.windSway) {
+      wildGrassMat.onBeforeCompile = (shader) => {
+        shader.uniforms.uWindTime = foliageUniforms.uWindTime;
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', `#include <common>\nuniform float uWindTime;`)
+          .replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+             float gH = clamp(position.y * 1.4, 0.0, 1.0);
+             vec3 gInst = vec3(0.0);
+             #ifdef USE_INSTANCING
+               gInst = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+             #endif
+             float gW = sin(uWindTime * 2.3 + gInst.x * 0.25 + gInst.z * 0.21);
+             transformed.x += gW * 0.14 * gH * gH;
+             transformed.z += cos(uWindTime * 1.8 + gInst.z * 0.28) * 0.09 * gH * gH;`
+          );
+      };
+    }
+
+    const grassInst = new THREE.InstancedMesh(fh6Assets.wildGrassClump, wildGrassMat, grassCap);
+    let gPlaced = 0;
+    const stepSeg = Math.max(1, Math.floor(segCount / Math.max(1, Math.floor(grassCap / 6))));
+    for (let i = 0; i < segCount && gPlaced < grassCap; i += stepSeg) {
+      const seg = network.segments[i];
+      if (seg.biome === 'airport') continue;
+      const rx = -seg.dirZ;
+      const rz = seg.dirX;
+      for (const side of [-1, 1]) {
+        for (let k = 0; k < 3 && gPlaced < grassCap; k++) {
+          const seed = i * 29.7 + side * 13.1 + k * 5.9;
+          const u = ((Math.sin(seed) * 43758.5) % 1 + 1) % 1;
+          const lat = seg.halfWidth + 1.6 + Math.abs(Math.sin(seed * 1.7)) * 8.5;
+          const gx = seg.x0 + (seg.x1 - seg.x0) * u + rx * side * lat;
+          const gz = seg.z0 + (seg.z1 - seg.z0) * u + rz * side * lat;
+          if (Math.hypot(gx, gz) < 166) continue;
+          if (Math.hypot(gx - LAKE_CENTER_X, gz - LAKE_CENTER_Z) < LAKE_RADIUS + 14) continue;
+          if (network.findNearestRoad(gx, gz).dist < seg.halfWidth + 1.3) continue;
+          const gy = network.getGroundHeight(gx, gz, 'autumn');
+          const gs = 1.65 + Math.abs(Math.sin(seed * 2.3)) * 1.45;
+          propDummy.position.set(gx, gy - 0.08, gz);
+          propDummy.rotation.set(0, seed % 6.28, 0);
+          propDummy.scale.set(gs, gs * 1.15, gs);
+          propDummy.updateMatrix();
+          grassInst.setMatrixAt(gPlaced++, propDummy.matrix);
+        }
+      }
+    }
+    grassInst.count = gPlaced;
+    grassInst.instanceMatrix.needsUpdate = true;
+    grassInst.receiveShadow = true;
+    group.add(grassInst);
+  }
+
   const paintFoliageSeason = (season: SeasonType) => {
     const pal = SEASON_PALETTES[season];
     for (let i = 0; i < decidPlaced; i++) {
@@ -1562,6 +1724,14 @@ export function buildOpenWorldScene(params: {
     for (let i = 0; i < bbPlaced; i++) {
       const k = bbSeeds[i];
       farBillboardInst.setColorAt(i, k === 0 ? pal.decidA : k === 1 ? pal.decidB : k === 2 ? pal.decidC : pal.pineTint);
+    }
+    if (wildGrassMat) {
+      wildGrassMat.color.set(
+        season === 'autumn' ? '#e8c47a'
+          : season === 'winter' ? '#c8d8e6'
+            : season === 'spring' ? '#b8f08c'
+              : '#c8e078'
+      );
     }
     if (decidCanopyInst.instanceColor) decidCanopyInst.instanceColor.needsUpdate = true;
     if (pineCanopyInst.instanceColor) pineCanopyInst.instanceColor.needsUpdate = true;
@@ -1933,12 +2103,20 @@ export function buildOpenWorldScene(params: {
     hlodMat.color.copy(pal.alpineTint).lerp(fog, 0.42);
 
     lakeMat.color.copy(pal.lakeColor);
-    lakeMat.shininess = season === 'winter' ? 48 : 118;
+    if (lakeMat instanceof THREE.MeshStandardMaterial) {
+      lakeMat.roughness = pal.lakeRoughness;
+      lakeMat.metalness = season === 'winter' ? 0.28 : 0.76;
+    } else {
+      lakeMat.shininess = season === 'winter' ? 48 : 118;
+    }
     lakeMat.transparent = season !== 'winter';
     lakeMat.opacity = season === 'winter' ? 1.0 : 0.90;
     lakeMat.needsUpdate = true;
 
-    if (roadMaterials.asphalt instanceof THREE.MeshPhongMaterial) {
+    if (roadMaterials.asphalt instanceof THREE.MeshStandardMaterial) {
+      roadMaterials.asphalt.roughness = weather === 'rain' ? 0.24 : season === 'spring' ? 0.62 : 0.74;
+      roadMaterials.asphalt.envMapIntensity = weather === 'rain' ? 1.45 : 0.68;
+    } else if (roadMaterials.asphalt instanceof THREE.MeshPhongMaterial) {
       roadMaterials.asphalt.shininess = weather === 'rain' ? 110 : season === 'spring' ? 56 : 34;
     }
   };
@@ -2071,6 +2249,7 @@ export function buildOpenWorldScene(params: {
       decidCanopyMat.dispose();
       pineCanopyMat.dispose();
       billboardMat.dispose();
+      wildGrassMat?.dispose();
       containerGeo.dispose();
       containerMat.dispose();
       if (gpsMesh) gpsMesh.geometry.dispose();

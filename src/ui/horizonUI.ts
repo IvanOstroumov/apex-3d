@@ -49,6 +49,11 @@ export type HorizonTabId =
 
 export type SettingsCategoryId = 'graphics' | 'difficulty' | 'audio' | 'controls' | 'career';
 
+export interface GpuDiagnosticInfo {
+  name: string;
+  isSoftware: boolean;
+}
+
 export interface HorizonUICallbacks {
   onSelectCarPreview: (team: TeamConfig) => void;
   onCameraPreset: (preset: ShowroomCamPreset) => void;
@@ -99,6 +104,7 @@ export class HorizonUIController {
   private upgradeSubTab: 'mech' | 'visual' | 'mastery' = 'mech';
   private garageFilter: 'all' | 'road' | 'f1' | 'fav' = 'all';
   private selectedCarId: string;
+  private liveFpsText = '60 FPS · 16.6ms';
 
   private root: HTMLElement;
   private navButtons: Map<HorizonTabId, HTMLButtonElement> = new Map();
@@ -109,15 +115,43 @@ export class HorizonUIController {
     private readonly settings: GameSettings,
     private readonly mp: MultiplayerRoomManager,
     private readonly network: HorizonWorldNetwork,
-    private readonly callbacks: HorizonUICallbacks
+    private readonly callbacks: HorizonUICallbacks,
+    private readonly gpuInfo: GpuDiagnosticInfo = { name: 'WebGL2 GPU', isSoftware: false }
   ) {
     this.root = document.getElementById('fh4-menu-overlay') as HTMLElement;
     this.contentHost = document.getElementById('fh4-tab-content') as HTMLElement;
     this.selectedCarId = this.settings.teamId || this.career.profile.ownedCarIds[0] || 'bmw_m4';
 
+    this._mountGpuDiagnosticBanner();
     this._bindTopNav();
     this.refreshHeader();
     this.setTab('home');
+  }
+
+  private _mountGpuDiagnosticBanner(): void {
+    if (!this.gpuInfo.isSoftware) return;
+    const existing = document.getElementById('fh4-gpu-warn-bar');
+    if (existing) existing.remove();
+    const bar = document.createElement('div');
+    bar.id = 'fh4-gpu-warn-bar';
+    bar.className = 'fh4-gpu-warn-bar';
+    bar.innerHTML = `
+      <div>
+        <strong>GPU DEDICATA NON ATTIVA NEL BROWSER</strong> — WebGL sta usando il rendering CPU (<code>${this.gpuInfo.name}</code>), causando lag e grafica ridotta.
+        Per sbloccare <strong>120+ FPS &amp; Grafica RTX Ultra</strong>:
+        <strong>1)</strong> Apri <code>chrome://settings/system</code> e attiva <strong>"Usa accelerazione grafica quando disponibile"</strong> (riavvia il browser) ·
+        <strong>2)</strong> Windows → Impostazioni → Schermo → Grafica → Browser → <strong>Prestazioni elevate (RTX/GPU dedicata)</strong>.
+      </div>
+      <button class="fh4-gpu-warn-close" id="fh4-gpu-warn-close" title="Chiudi avviso">✕</button>
+    `;
+    this.root.insertBefore(bar, this.contentHost);
+    bar.querySelector('#fh4-gpu-warn-close')?.addEventListener('click', () => bar.remove());
+  }
+
+  public updateLiveFps(fps: number, frameMs: number): void {
+    this.liveFpsText = `${Math.round(fps)} FPS · ${frameMs.toFixed(1)}ms`;
+    const el = document.getElementById('fh4-set-live-fps');
+    if (el) el.textContent = this.liveFpsText;
   }
 
   public getSelectedTeam(): TeamConfig {
@@ -1103,17 +1137,30 @@ export class HorizonUIController {
 
     let rightHtml = '';
     if (this.settingsCat === 'graphics') {
+      const gpuLabel = this.gpuInfo.isSoftware
+        ? `CPU FALLBACK: ${this.gpuInfo.name}`
+        : `GPU ATTIVA: ${this.gpuInfo.name}`;
+      const fxDesc = this.gpuInfo.isSoftware
+        ? 'Safe Fast Path (Attiva Accelerazione Hardware in Chrome per MSAA 4x + HDR Bloom!)'
+        : qCfg.postProcessing
+          ? 'WebGL2 MSAA 4x + 16-bit HDR Bloom + ACES Filmic'
+          : 'Hardware MSAA Direct Fast';
+
       rightHtml = `
         <div class="fh4-set-banner">
           <div>
             <strong>PRESET ATTIVO: ${qCfg.label.toUpperCase()}</strong>
-            <div class="fh4-muted">DPR max ${qCfg.maxDpr}x · Ombre ${qCfg.shadows ? qCfg.shadowMapSize + 'px' : 'OFF'} · Post-FX ${qCfg.postProcessing ? (qCfg.smaa ? 'ACES + Bloom + SMAA' : 'ACES + Bloom') : 'Direct Fast'}</div>
+            <div class="fh4-muted">DPR max ${this.gpuInfo.isSoftware ? '0.80x (CPU)' : `${qCfg.maxDpr}x`} · Ombre ${!this.gpuInfo.isSoftware && qCfg.shadows ? qCfg.shadowMapSize + 'px PCFSoft' : 'OFF'} · ${fxDesc}</div>
+            <div class="fh4-gpu-chip-row">
+              <span class="fh4-gpu-pill ${this.gpuInfo.isSoftware ? 'warn' : ''}">${gpuLabel}</span>
+              <span class="fh4-menu-fps-pill" id="fh4-set-live-fps">${this.liveFpsText}</span>
+            </div>
           </div>
-          <span class="fh4-fps-badge">${s.quality === 'low' ? 'MAX FPS' : s.quality === 'ultra' ? 'ULTRA 60+ OTTIMIZZATO' : '60+ FPS'}</span>
+          <span class="fh4-fps-badge">${this.gpuInfo.isSoftware ? 'MODALITÀ CPU SAFE' : s.quality === 'low' ? 'MAX FPS' : s.quality === 'ultra' ? 'RTX ULTRA' : '120+ FPS'}</span>
         </div>
 
         <div class="fh4-set-row">
-          <div><strong>Qualità Grafica</strong><div class="fh4-muted">Ultra riprogettato con 32-bit FBO + singolo shadow cascade + SMAA</div></div>
+          <div><strong>Qualità Grafica</strong><div class="fh4-muted">High &amp; Ultra con MSAA 4x nativo, riflessi PBR HDRI, erba 3D e Bloom cinematografico</div></div>
           <div class="fh4-seg-group">
             ${(['low', 'medium', 'high', 'ultra'] as QualityPreset[]).map((q) => `
               <button class="fh4-seg-btn ${s.quality === q ? 'active' : ''}" data-set="quality" data-val="${q}">${q.toUpperCase()}</button>

@@ -1401,11 +1401,10 @@ export function buildF1Car(
   // Hero player car & showroom use LOD0 on Medium/High/Ultra (LOD1 on Low & AI cars for max FPS!).
   const heroHeroic = forceHeroLod || (isPlayer && quality !== 'low');
   const allowCarShadow = !isGhost && quality !== 'low';
-  // Only High & Ultra attach CubeUV PMREM envMap — and ONLY to car paint & glass (never matte floor/terrain/tires!).
-  // Ultra uses full MeshPhysicalMaterial dual-lobe clearcoat; High uses single-pass MeshStandardMaterial+envMap;
-  // Low & Medium use glossy MeshPhongMaterial (5x–10x faster on iGPUs with crisp automotive highlights!).
-  const usePhysicalClearcoat = heroHeroic && quality === 'ultra';
-  const usePbrReflect = heroHeroic && (quality === 'high' || quality === 'ultra') && Boolean(envMap);
+  // Only Ultra uses dual-lobe MeshPhysicalMaterial clearcoat; Medium/High use crisp single-pass MeshStandardMaterial+envMap
+  // whenever a real GPU provides envMap; Low & CPU software fallback use ultra-fast glossy MeshPhongMaterial!
+  const usePhysicalClearcoat = heroHeroic && quality === 'ultra' && Boolean(envMap);
+  const usePbrReflect = heroHeroic && Boolean(envMap);
 
   const makePaintMat = (opts: {
     map?: THREE.Texture;
@@ -1418,10 +1417,7 @@ export function buildF1Car(
     if (ghostMat) return ghostMat;
     const carbonMap = customPaintFinish === 'carbon' ? getCarbonTexture() : opts.map;
     if (usePhysicalClearcoat) {
-      return new THREE.MeshPhysicalMaterial({
-        map: carbonMap,
-        normalMap: customPaintFinish === 'carbon' ? getCarbonNormalTexture() : undefined,
-        color: opts.color,
+      const p: THREE.MeshPhysicalMaterialParameters = {
         metalness: opts.metalness,
         roughness: opts.roughness,
         clearcoat: opts.clearcoat,
@@ -1430,27 +1426,33 @@ export function buildF1Car(
         iridescenceIOR: customPaintFinish === 'chameleon' ? 1.68 : 1.38,
         iridescenceThicknessRange: customPaintFinish === 'chameleon' ? [180, 560] : [120, 360],
         reflectivity: 1.0,
-        envMap: envMap || undefined,
         envMapIntensity: opts.envMapIntensity
-      });
+      };
+      if (carbonMap) p.map = carbonMap;
+      if (customPaintFinish === 'carbon') p.normalMap = getCarbonNormalTexture();
+      if (opts.color) p.color = opts.color;
+      if (envMap) p.envMap = envMap;
+      return new THREE.MeshPhysicalMaterial(p);
     }
     if (usePbrReflect) {
-      return new THREE.MeshStandardMaterial({
-        map: carbonMap,
-        color: opts.color,
+      const p: THREE.MeshStandardMaterialParameters = {
         metalness: Math.min(0.88, opts.metalness + 0.08),
         roughness: Math.max(0.06, opts.roughness * 0.85),
-        envMap: envMap || undefined,
         envMapIntensity: opts.envMapIntensity
-      });
+      };
+      if (carbonMap) p.map = carbonMap;
+      if (opts.color) p.color = opts.color;
+      if (envMap) p.envMap = envMap;
+      return new THREE.MeshStandardMaterial(p);
     }
-    // Blazing-fast glossy Blinn-Phong automotive finish for Low / Medium / AI cars (ZERO CubeUV PMREM cost!)
-    return new THREE.MeshPhongMaterial({
-      map: carbonMap,
+    // Blazing-fast glossy Blinn-Phong automotive finish for Low / AI / software fallback
+    const p: THREE.MeshPhongMaterialParameters = {
       color: opts.color || '#ffffff',
-      specular: customPaintFinish === 'matte' ? '#2c3038' : customPaintFinish === 'chrome' ? '#ffffff' : '#dceaff',
-      shininess: customPaintFinish === 'matte' ? 14 : customPaintFinish === 'chrome' ? 160 : quality === 'medium' ? 112 : 92
-    });
+      specular: customPaintFinish === 'matte' ? '#323842' : customPaintFinish === 'chrome' ? '#ffffff' : '#e6f0ff',
+      shininess: customPaintFinish === 'matte' ? 16 : customPaintFinish === 'chrome' ? 160 : quality === 'medium' ? 120 : 98
+    };
+    if (carbonMap) p.map = carbonMap;
+    return new THREE.MeshPhongMaterial(p);
   };
 
   const paintMat = makePaintMat({
@@ -2111,7 +2113,7 @@ export function buildF1Car(
   };
 }
 
-export function updateCarVisuals(carVis: F1CarVisual, state: CarState, dt: number, nowMs: number): void {
+export function updateCarVisuals(carVis: F1CarVisual, state: CarState, dt: number, nowMs: number, isCockpitCam = false): void {
   // 0. Sync 3D world position, heading, and terrain slope/jump pitch & roll!
   carVis.root.position.copy(state.pos);
   carVis.root.rotation.order = 'YXZ';
@@ -2222,8 +2224,8 @@ export function updateCarVisuals(carVis: F1CarVisual, state: CarState, dt: numbe
   const blink = (state.ersHarvesting || state.inPit) ? (Math.floor(nowMs / 110) % 2 === 0 ? 4.2 : 1.4) : brakeLightBoost;
   carVis.rainLightMat.emissiveIntensity = blink;
 
-  // 7. Live Cockpit OLED Steering Wheel Screen (~15 Hz for player)
-  if (carVis.oledCtx && carVis.oledTex && nowMs - carVis.lastOledUpdate > 66) {
+  // 7. Live Cockpit OLED Steering Wheel Screen (~15 Hz ONLY when actually in cockpit view!)
+  if (isCockpitCam && carVis.oledCtx && carVis.oledTex && nowMs - carVis.lastOledUpdate > 66) {
     carVis.lastOledUpdate = nowMs;
     const ctx = carVis.oledCtx;
     ctx.fillStyle = '#070a10';

@@ -116,31 +116,56 @@ async function boot() {
   const rewind = new RewindManager();
   const skillChain = new SkillChainTracker();
 
-  // Renderer configured for maximum FPS hardware swapchain presentation on Low, Medium, High & Ultra
+  // Hardware-Aware WebGL2 Renderer: Native Hardware MSAA on real GPUs, safe fast path if browser fell back to CPU SwiftShader!
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: false,
+    antialias: true,
     powerPreference: 'high-performance',
     preserveDrawingBuffer: false
   });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.shadowMap.enabled = QUALITY_CONFIG[settings.quality].shadows;
-  renderer.shadowMap.type = settings.quality === 'medium' ? THREE.BasicShadowMap : THREE.PCFShadowMap;
+
+  // Detect exact active WebGL GPU via WEBGL_debug_renderer_info (catches Chrome/Windows silent CPU SwiftShader fallback!)
+  let gpuRendererName = 'WebGL2 Hardware GPU';
+  try {
+    const gl = renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    if (dbg) {
+      const raw = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '').trim();
+      if (raw) {
+        if (raw.startsWith('ANGLE (') && raw.endsWith(')')) {
+          const innerParts = raw.slice(7, -1).split(/,\s*/);
+          gpuRendererName = (innerParts[1] || innerParts[0] || raw).trim();
+        } else {
+          gpuRendererName = raw;
+        }
+      }
+    }
+  } catch {
+    // ignore debug extension restriction
+  }
+  const forceGpuOverride = new URLSearchParams(window.location.search).get('forceGpu') === '1';
+  const isSoftwareRenderer = !forceGpuOverride && /swiftshader|llvmpipe|software|microsoft basic|subzero/i.test(gpuRendererName);
+
+  renderer.shadowMap.enabled = !isSoftwareRenderer && QUALITY_CONFIG[settings.quality].shadows;
+  renderer.shadowMap.type = !isSoftwareRenderer && settings.quality !== 'medium' ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.25, 3400);
 
   let dynResScale = 1.0;
   let lastGovCheckMs = performance.now();
+  let lastMenuFpsMs = 0;
 
   const applyCanvasResolution = () => {
     const q = QUALITY_CONFIG[settings.quality];
     const userRes = THREE.MathUtils.clamp((settings.resolutionScale || 100) / 100, 0.5, 1.25);
+    const maxAllowedDpr = isSoftwareRenderer ? 0.80 : q.maxDpr;
     const effectiveDpr = THREE.MathUtils.clamp(
-      Math.min(window.devicePixelRatio || 1, q.maxDpr) * userRes * dynResScale,
-      0.45,
+      Math.min(window.devicePixelRatio || 1, maxAllowedDpr) * userRes * dynResScale,
+      0.55,
       1.35
     );
     renderer.setPixelRatio(effectiveDpr);
@@ -151,21 +176,24 @@ async function boot() {
   const applyRendererQuality = (resetDyn = true) => {
     if (resetDyn) dynResScale = 1.0;
     const q = QUALITY_CONFIG[settings.quality];
-    renderer.shadowMap.enabled = q.shadows;
-    renderer.shadowMap.type = settings.quality === 'medium' ? THREE.BasicShadowMap : THREE.PCFShadowMap;
+    renderer.shadowMap.enabled = !isSoftwareRenderer && q.shadows;
+    renderer.shadowMap.type = !isSoftwareRenderer && settings.quality !== 'medium'
+      ? THREE.PCFSoftShadowMap
+      : THREE.BasicShadowMap;
     postPipeline.rebuild(settings.quality, settings.smaaEnabled);
     showroom.applyQuality(settings.quality);
     applyCanvasResolution();
   };
 
-  const postPipeline = new PostProcessPipeline(renderer, scene, camera, settings.quality);
-  const showroom = new ShowroomStage(scene, camera, canvas);
+  const postPipeline = new PostProcessPipeline(renderer, scene, camera, settings.quality, isSoftwareRenderer);
+  const showroom = new ShowroomStage(scene, camera, canvas, isSoftwareRenderer);
   applyRendererQuality();
 
   // Preload all 3D GLB Supercars, F1, PBR textures, and Environment Maps
   loadFill.style.width = '38%';
   loadStatus.textContent = 'CARICAMENTO 17 SUPERCAR 3D & MOTORI AUDIO...';
   await fh6Assets.preloadAll(renderer);
+  showroom.enhanceWithLoadedAssets(settings.season || 'autumn');
   loadFill.style.width = '88%';
   loadStatus.textContent = 'PREPARAZIONE HORIZON VALLEY (3.2 × 3.2 KM)...';
 
@@ -211,10 +239,11 @@ async function boot() {
   const getCustomBuildOpts = (team: TeamConfig, isPlayer: boolean): BuildCarOptions => {
     const upg = career.getUpgrades(team.id);
     const spec = computeEffectiveCarSpec(team, upg);
-    const useEnv = isPlayer && (settings.quality === 'high' || settings.quality === 'ultra');
+    const effectiveQuality = isSoftwareRenderer ? 'low' : settings.quality;
+    const useEnv = !isSoftwareRenderer && isPlayer && settings.quality !== 'low';
     return {
       isPlayer,
-      quality: settings.quality,
+      quality: effectiveQuality,
       envMap: useEnv ? (getHorizonEnv() ?? null) : null,
       gameMode: settings.mode,
       customPaintColor: upg.paintColor || '',
@@ -380,17 +409,20 @@ async function boot() {
     physAccum = 0;
 
     const season = settings.season || 'autumn';
+    const effectiveQuality = isSoftwareRenderer ? 'low' : settings.quality;
     openWorldScene = buildOpenWorldScene({
       scene,
       network: worldNetwork,
-      quality: QUALITY_CONFIG[settings.quality],
+      quality: QUALITY_CONFIG[effectiveQuality],
       season,
       timeOfDay: (settings.timeOfDay || 'day'),
       weather: settings.weather,
-      smashedBoards: new Set(career.profile.smashedBoardIds)
+      smashedBoards: new Set(career.profile.smashedBoardIds),
+      envMap: !isSoftwareRenderer ? (getHorizonEnv() ?? null) : null,
+      isSoftwareRenderer
     });
     // Keep global scene.environment null so matte terrain/trees/props never execute costly CubeUV PMREM!
-    // Real HDRI reflections are attached explicitly ONLY to the hero car paint & glass on High/Ultra.
+    // Real HDRI reflections are attached explicitly to the hero car, glossy asphalt, lake & plaza on real GPUs.
     scene.environment = null;
 
     const team = horizonUI.getSelectedTeam();
@@ -416,11 +448,11 @@ async function boot() {
 
     playerVisual = buildF1Car(team, getCustomBuildOpts(team, true));
     scene.add(playerVisual.root);
-    updateCarVisuals(playerVisual, playerCar, 0.016, performance.now());
+    updateCarVisuals(playerVisual, playerCar, 0.016, performance.now(), CAM_MODES[activeCamIdx] === 'cockpit');
 
     trafficMgr = new OpenWorldTrafficManager(scene, worldNetwork, settings.trafficDensity || 'normal');
     owEvents = new OpenWorldEventController(worldNetwork, openWorldScene, career);
-    vfx = new VFXManager(scene, settings.weather, season);
+    vfx = new VFXManager(scene, settings.weather, season, !isSoftwareRenderer && settings.quality !== 'low');
     skillChain.configureForCar(career, team.id);
 
     // Connect Real-Time Horizon Life Open-World Multiplayer Convoy if requested!
@@ -462,9 +494,15 @@ async function boot() {
         if (toast) hud.showToast(toast, 4.0);
         camPosSmooth.set(
           playerCar.pos.x - Math.sin(playerCar.yaw) * 7.5,
-          playerCar.pos.y + 2.8,
+          playerCar.pos.y + 2.6,
           playerCar.pos.z - Math.cos(playerCar.yaw) * 7.5
         );
+        camLookSmooth.set(
+          playerCar.pos.x + Math.sin(playerCar.yaw) * 14,
+          playerCar.pos.y + 1.0,
+          playerCar.pos.z + Math.cos(playerCar.yaw) * 14
+        );
+        updateCarVisuals(playerVisual, playerCar, 0.016, performance.now(), CAM_MODES[activeCamIdx] === 'cockpit');
       }
     } else {
       hud.showToast({
@@ -497,9 +535,10 @@ async function boot() {
     gpSessionBest = { sectors: [Infinity, Infinity, Infinity] };
 
     const trackCfg = TRACKS.find((t) => t.id === trackId) || TRACKS[0];
-    activeTrack = buildTrack(trackCfg, scene, renderer, settings.weather, settings.quality, false);
+    const effectiveQuality = isSoftwareRenderer ? 'low' : settings.quality;
+    activeTrack = buildTrack(trackCfg, scene, renderer, settings.weather, effectiveQuality, false);
     scene.environment = null;
-    vfx = new VFXManager(scene, settings.weather, settings.season || 'autumn');
+    vfx = new VFXManager(scene, settings.weather, settings.season || 'autumn', !isSoftwareRenderer && settings.quality !== 'low');
 
     const playerTeam = horizonUI.getSelectedTeam();
     const upg = career.getUpgrades(playerTeam.id);
@@ -531,9 +570,9 @@ async function boot() {
       if (mode === 'infection' && i === 0 && !isMe) st.infected = true;
       if (mode === 'cops_robbers') st.copsRole = isMe ? 'COP' : 'ROBBER';
 
-      const vis = buildF1Car(t, isMe ? getCustomBuildOpts(t, true) : { isPlayer: false, quality: settings.quality });
+      const vis = buildF1Car(t, isMe ? getCustomBuildOpts(t, true) : { isPlayer: false, quality: effectiveQuality });
       scene.add(vis.root);
-      updateCarVisuals(vis, st, 0.016, performance.now());
+      updateCarVisuals(vis, st, 0.016, performance.now(), isMe && CAM_MODES[activeCamIdx] === 'cockpit');
       gpCars.push(st);
       gpVisuals.set(st.id, vis);
       if (isMe) playerVisual = vis;
@@ -734,6 +773,9 @@ async function boot() {
       sound.setRadioStation(st);
     },
     onRequestWebHID: () => input.requestWebHIDWheel()
+  }, {
+    name: gpuRendererName,
+    isSoftware: isSoftwareRenderer
   });
 
   // Pause & Finish Modal Buttons
@@ -963,7 +1005,7 @@ async function boot() {
   let lastFrameTriangles = 0;
   const renderFrame = (dtSec: number) => {
     renderer.info.reset();
-    if (appState !== 'menu' && QUALITY_CONFIG[settings.quality].postProcessing) {
+    if (!isSoftwareRenderer && QUALITY_CONFIG[settings.quality].postProcessing) {
       postPipeline.render(dtSec);
     } else {
       renderer.render(scene, camera);
@@ -978,6 +1020,8 @@ async function boot() {
       appState,
       quality: settings.quality,
       season: settings.season,
+      gpuRenderer: gpuRendererName,
+      isSoftwareRenderer,
       fps: Number(fpsSmooth.toFixed(1)),
       frameMs: Number(frameMsSmooth.toFixed(2)),
       drawCalls: lastFrameCalls,
@@ -1090,20 +1134,27 @@ async function boot() {
 
     if (thumbStudioLock) return;
 
-    // Live Adaptive Dynamic Resolution Governor: automatically keeps frame rate fluid on integrated GPUs!
-    if (settings.adaptiveFpsGovernor !== false && nowMs - lastGovCheckMs > 1600) {
+    // Gentle Adaptive Dynamic Resolution Governor: only intervenes if sustained <22 FPS (never blurs RTX/dedicated GPUs!)
+    if (settings.adaptiveFpsGovernor !== false && nowMs - lastGovCheckMs > 2500) {
       lastGovCheckMs = nowMs;
-      if (fpsSmooth < 24 && dynResScale > 0.68) {
-        dynResScale = Math.max(0.68, Number((dynResScale - 0.08).toFixed(2)));
+      if (fpsSmooth < 22 && dynResScale > 0.72) {
+        dynResScale = Math.max(0.72, Number((dynResScale - 0.06).toFixed(2)));
         applyCanvasResolution();
-      } else if (fpsSmooth > 52 && dynResScale < 1.0) {
-        dynResScale = Math.min(1.0, Number((dynResScale + 0.06).toFixed(2)));
+      } else if (fpsSmooth > 45 && dynResScale < 1.0) {
+        dynResScale = Math.min(1.0, Number((dynResScale + 0.08).toFixed(2)));
         applyCanvasResolution();
       }
     }
 
     if (appState === 'menu') {
+      if (nowMs - lastMenuFpsMs > 450) {
+        lastMenuFpsMs = nowMs;
+        horizonUI.updateLiveFps(fpsSmooth, frameMsSmooth);
+      }
       showroom.update(dt, nowMs);
+      if (!isSoftwareRenderer && QUALITY_CONFIG[settings.quality].postProcessing) {
+        postPipeline.updateDynamic(0, 0, false);
+      }
       renderFrame(dt);
       return;
     }
@@ -1163,7 +1214,7 @@ async function boot() {
         lastBrakePopCheck = playerCar.throttleInput;
       }
 
-      updateCarVisuals(playerVisual, playerCar, dt, nowMs);
+      updateCarVisuals(playerVisual, playerCar, dt, nowMs, CAM_MODES[activeCamIdx] === 'cockpit');
       openWorldScene.update(dt, playerCar.pos);
 
       // Update Civilian Traffic + 6 Free-Roam Drivatars
@@ -1337,9 +1388,10 @@ async function boot() {
         rewind.record(gpCars, sessionClock, dt);
       }
 
+      const gpCockpit = CAM_MODES[activeCamIdx] === 'cockpit';
       for (const c of gpCars) {
         const vis = gpVisuals.get(c.id);
-        if (vis) updateCarVisuals(vis, c, dt, nowMs);
+        if (vis) updateCarVisuals(vis, c, dt, nowMs, c.isPlayer && gpCockpit);
       }
 
       // Snap GP directional shadow smoothly around player car
@@ -1408,7 +1460,7 @@ async function boot() {
     }
 
     // Final High-FPS Render Pass
-    if (QUALITY_CONFIG[settings.quality].postProcessing) {
+    if (!isSoftwareRenderer && QUALITY_CONFIG[settings.quality].postProcessing) {
       const spdNorm = playerCar ? THREE.MathUtils.clamp(Math.abs(playerCar.speed) / 96, 0, 1) : 0;
       const shake = playerCar ? Math.max(playerCar.wallImpact, playerCar.carImpact) : 0;
       postPipeline.updateDynamic(spdNorm, shake, settings.timeOfDay === 'night');
