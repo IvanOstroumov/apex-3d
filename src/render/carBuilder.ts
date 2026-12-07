@@ -1341,6 +1341,9 @@ export interface BuildCarOptions {
   customPaintFinish?: PaintFinishType;
   customLiveryStyle?: LiveryStyleType;
   customRimColor?: string;
+  customPlateText?: string;
+  underglowColor?: string;
+  rideHeightOffsetM?: number;
 }
 
 export function buildF1Car(
@@ -1358,20 +1361,31 @@ export function buildF1Car(
     customPaintColor = '',
     customPaintFinish = 'default',
     customLiveryStyle = 'stock',
-    customRimColor = ''
+    customRimColor = '',
+    customPlateText = '',
+    underglowColor = '',
+    rideHeightOffsetM = 0
   } = options;
 
   // Apply custom paint color & finish overrides without mutating global config
   const team: TeamConfig = {
     ...baseTeam,
-    primaryColor: customPaintColor && customPaintColor.startsWith('#') ? customPaintColor : baseTeam.primaryColor,
+    primaryColor: customPaintFinish === 'carbon'
+      ? '#1b2029'
+      : customPaintColor && customPaintColor.startsWith('#')
+      ? customPaintColor
+      : baseTeam.primaryColor,
     metalness: customPaintFinish === 'chrome' ? 0.98
       : customPaintFinish === 'metallic' ? 0.78
+      : customPaintFinish === 'chameleon' ? 0.86
+      : customPaintFinish === 'carbon' ? 0.42
       : customPaintFinish === 'matte' ? 0.22
       : customPaintFinish === 'pearl' ? 0.52
       : baseTeam.metalness,
     roughness: customPaintFinish === 'chrome' ? 0.04
       : customPaintFinish === 'metallic' ? 0.14
+      : customPaintFinish === 'chameleon' ? 0.10
+      : customPaintFinish === 'carbon' ? 0.30
       : customPaintFinish === 'matte' ? 0.62
       : customPaintFinish === 'pearl' ? 0.08
       : baseTeam.roughness,
@@ -1382,6 +1396,7 @@ export function buildF1Car(
 
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
+  if (rideHeightOffsetM !== 0) bodyGroup.position.y = rideHeightOffsetM;
   root.add(bodyGroup);
 
   const shared = getSharedCarAssets();
@@ -1411,22 +1426,25 @@ export function buildF1Car(
     envMapIntensity: number;
   }): THREE.Material => {
     if (ghostMat) return ghostMat;
+    const carbonMap = customPaintFinish === 'carbon' ? getCarbonTexture() : opts.map;
     if (heroHeroic) {
       return new THREE.MeshPhysicalMaterial({
-        map: opts.map,
+        map: carbonMap,
+        normalMap: customPaintFinish === 'carbon' ? getCarbonNormalTexture() : undefined,
         color: opts.color,
         metalness: opts.metalness,
         roughness: opts.roughness,
         clearcoat: opts.clearcoat,
         clearcoatRoughness: customPaintFinish === 'matte' ? 0.45 : 0.03,
-        iridescence: customPaintFinish === 'pearl' ? 0.35 : 0.0,
-        iridescenceIOR: 1.38,
+        iridescence: customPaintFinish === 'chameleon' ? 1.0 : customPaintFinish === 'pearl' ? 0.45 : 0.0,
+        iridescenceIOR: customPaintFinish === 'chameleon' ? 1.68 : 1.38,
+        iridescenceThicknessRange: customPaintFinish === 'chameleon' ? [180, 560] : [120, 360],
         reflectivity: 1.0,
         envMapIntensity: opts.envMapIntensity
       });
     }
     return new THREE.MeshStandardMaterial({
-      map: opts.map,
+      map: carbonMap,
       color: opts.color,
       metalness: Math.min(0.85, opts.metalness + 0.12),
       roughness: Math.max(0.08, opts.roughness * 0.9),
@@ -1631,6 +1649,58 @@ export function buildF1Car(
       carbonHood.position.set(0, 0.71, 1.25);
       carbonHood.rotation.x = 0.14;
       bodyGroup.add(carbonHood);
+    }
+
+    // Custom 3D Rear License Plate (Forza Horizon style!)
+    if (heroHeroic && !isGhost) {
+      const pText = (customPlateText || 'HORIZON').trim().toUpperCase().slice(0, 9) || 'HORIZON';
+      const pCanvas = document.createElement('canvas');
+      pCanvas.width = 256;
+      pCanvas.height = 64;
+      const pCtx = pCanvas.getContext('2d')!;
+      pCtx.fillStyle = '#f8fafc';
+      pCtx.fillRect(0, 0, 256, 64);
+      pCtx.fillStyle = '#ff1464';
+      pCtx.fillRect(0, 0, 32, 64);
+      pCtx.fillStyle = '#ffffff';
+      pCtx.font = '900 18px system-ui, sans-serif';
+      pCtx.textAlign = 'center';
+      pCtx.fillText('FH', 16, 40);
+      pCtx.strokeStyle = '#141820';
+      pCtx.lineWidth = 4;
+      pCtx.strokeRect(2, 2, 252, 60);
+      pCtx.fillStyle = '#0f141e';
+      pCtx.font = '900 32px system-ui, sans-serif';
+      pCtx.textAlign = 'center';
+      pCtx.textBaseline = 'middle';
+      pCtx.fillText(pText, 144, 34);
+      const plateTex = new THREE.CanvasTexture(pCanvas);
+      plateTex.colorSpace = THREE.SRGBColorSpace;
+      const plateMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.46, 0.115),
+        new THREE.MeshBasicMaterial({ map: plateTex })
+      );
+      plateMesh.rotation.y = Math.PI;
+      const isRaptor = team.vehicleModelId === 'ford_raptor';
+      plateMesh.position.set(0, isRaptor ? 0.62 : 0.44, isRaptor ? -2.53 : -2.33);
+      bodyGroup.add(plateMesh);
+    }
+
+    // Optional Street Scene Neon Underglow
+    if (!isGhost && underglowColor && underglowColor.startsWith('#')) {
+      const glowGeo = new THREE.PlaneGeometry(2.15, 4.35);
+      glowGeo.rotateX(-Math.PI / 2);
+      const glowMat = new THREE.MeshBasicMaterial({
+        color: underglowColor,
+        transparent: true,
+        opacity: 0.44,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false
+      });
+      const glowMesh = new THREE.Mesh(glowGeo, glowMat);
+      glowMesh.position.y = 0.04;
+      root.add(glowMesh);
     }
 
     bodyGroup.add(drsFlapGroup);
@@ -2031,6 +2101,11 @@ export function buildF1Car(
 }
 
 export function updateCarVisuals(carVis: F1CarVisual, state: CarState, dt: number, nowMs: number): void {
+  // 0. Sync 3D world position, heading, and terrain slope/jump pitch & roll!
+  carVis.root.position.copy(state.pos);
+  carVis.root.rotation.order = 'YXZ';
+  carVis.root.rotation.set(state.roadPitch || 0, state.yaw, state.roadRoll || 0);
+
   // Live tire compound sidewall color swap (after pit stop)
   if (carVis.lastCompound !== state.compound) {
     carVis.lastCompound = state.compound;

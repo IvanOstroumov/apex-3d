@@ -38,6 +38,13 @@ export class InputManager {
   private onHaloToggle?: () => void;
   private onSirenToggle?: () => void;
   private onRadioQuery?: (topic: 1 | 2 | 3) => void;
+  private onRewind?: () => void;
+  private onMapToggle?: () => void;
+  private onPhotoMode?: () => void;
+  private onInteract?: () => void;
+  private onHorn?: () => void;
+  private onRadioStation?: () => void;
+  private onHeadToHead?: () => void;
 
   constructor(callbacks: {
     onCameraCycle?: () => void;
@@ -49,6 +56,13 @@ export class InputManager {
     onHaloToggle?: () => void;
     onSirenToggle?: () => void;
     onRadioQuery?: (topic: 1 | 2 | 3) => void;
+    onRewind?: () => void;
+    onMapToggle?: () => void;
+    onPhotoMode?: () => void;
+    onInteract?: () => void;
+    onHorn?: () => void;
+    onRadioStation?: () => void;
+    onHeadToHead?: () => void;
   } = {}) {
     this.onCameraCycle = callbacks.onCameraCycle;
     this.onPause = callbacks.onPause;
@@ -59,6 +73,13 @@ export class InputManager {
     this.onHaloToggle = callbacks.onHaloToggle;
     this.onSirenToggle = callbacks.onSirenToggle;
     this.onRadioQuery = callbacks.onRadioQuery;
+    this.onRewind = callbacks.onRewind;
+    this.onMapToggle = callbacks.onMapToggle;
+    this.onPhotoMode = callbacks.onPhotoMode;
+    this.onInteract = callbacks.onInteract;
+    this.onHorn = callbacks.onHorn;
+    this.onRadioStation = callbacks.onRadioStation;
+    this.onHeadToHead = callbacks.onHeadToHead;
 
     window.addEventListener('keydown', (e) => {
       const tag = (document.activeElement?.tagName || '').toUpperCase();
@@ -80,6 +101,13 @@ export class InputManager {
         else if (e.code === 'KeyB') this.onErsMode?.();
         else if (e.code === 'KeyH') this.onHaloToggle?.();
         else if (e.code === 'KeyG') this.onSirenToggle?.();
+        else if (e.code === 'Backspace' || e.code === 'KeyY') this.onRewind?.();
+        else if (e.code === 'KeyM') this.onMapToggle?.();
+        else if (e.code === 'KeyF') this.onPhotoMode?.();
+        else if (e.code === 'Enter') this.onInteract?.();
+        else if (e.code === 'KeyT') this.onHorn?.();
+        else if (e.code === 'KeyN') this.onRadioStation?.();
+        else if (e.code === 'KeyX') this.onHeadToHead?.();
         else if (e.code === 'Digit1') this.onRadioQuery?.(1);
         else if (e.code === 'Digit2') this.onRadioQuery?.(2);
         else if (e.code === 'Digit3') this.onRadioQuery?.(3);
@@ -179,12 +207,22 @@ export class InputManager {
     const right = this.keys.has('KeyD') || this.keys.has('ArrowRight');
     const clutchKey = this.keys.has('KeyZ') || this.keys.has('ControlLeft');
 
+    const isHorizonStyle =
+      (player.team.vehicleModelId && player.team.vehicleModelId !== 'f1_gp') ||
+      settings?.mode === 'open_world' ||
+      settings?.mode === 'drift' ||
+      settings?.mode === 'drag' ||
+      settings?.mode === 'hillclimb' ||
+      settings?.mode === 'rally' ||
+      settings?.mode === 'street_scene';
+
     let targetThrottle = up ? 1 : 0;
     let targetBrake = down ? 1 : 0;
     let targetClutch = clutchKey ? 1 : 0;
     let targetSteer = (left ? 1 : 0) - (right ? 1 : 0);
     let drs = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    let ers = this.keys.has('Space');
+    let ers = isHorizonStyle ? drs : this.keys.has('Space');
+    let targetHandbrake = isHorizonStyle && this.keys.has('Space') ? 1 : 0;
 
     if (this.keys.has('KeyE')) {
       player.shiftUpReq = true;
@@ -279,8 +317,11 @@ export class InputManager {
         if (Math.abs(shapedSteer) > 0.02) targetSteer = shapedSteer;
       }
 
-      if (gp.buttons[0]?.pressed) ers = true;
-      if (gp.buttons[3]?.pressed) drs = true;
+      if (gp.buttons[0]?.pressed) {
+        if (isHorizonStyle) targetHandbrake = 1;
+        else ers = true;
+      }
+      if (!isHorizonStyle && gp.buttons[3]?.pressed) drs = true;
 
       const pressedNow = (idx: number) => Boolean(gp.buttons[idx]?.pressed && !this.prevButtons[idx]);
 
@@ -312,8 +353,15 @@ export class InputManager {
 
       if (pressedNow(1)) this.onCameraCycle?.();
       if (pressedNow(9)) this.onPause?.();
-      if (pressedNow(2)) this.onPit?.();
-      if (pressedNow(8)) this.onErsMode?.();
+      if (pressedNow(2)) {
+        if (isHorizonStyle) this.onInteract?.();
+        else this.onPit?.();
+      }
+      if (isHorizonStyle && pressedNow(3)) this.onRewind?.();
+      if (pressedNow(8)) {
+        if (isHorizonStyle) this.onMapToggle?.();
+        else this.onErsMode?.();
+      }
       if (pressedNow(10)) this.onSirenToggle?.();
 
       this.prevButtons = gp.buttons.map((b) => b.pressed);
@@ -322,6 +370,7 @@ export class InputManager {
     player.throttleInput += (targetThrottle - player.throttleInput) * Math.min(1, dt * 14);
     player.brakeInput += (targetBrake - player.brakeInput) * Math.min(1, dt * 15);
     player.clutchInput = (player.clutchInput ?? 0) + (targetClutch - (player.clutchInput ?? 0)) * Math.min(1, dt * 16);
+    player.handbrakeInput = (player.handbrakeInput ?? 0) + (targetHandbrake - (player.handbrakeInput ?? 0)) * Math.min(1, dt * 18);
 
     const steerSpeed = targetSteer === 0 ? 14.0 : 9.5;
     player.steerInput += (targetSteer - player.steerInput) * Math.min(1, dt * steerSpeed);

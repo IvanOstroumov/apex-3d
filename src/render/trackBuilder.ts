@@ -162,43 +162,25 @@ export function buildTrack(
     : renderWeather === 'overcast' ? trackCfg.sunIntensity * 0.72
     : trackCfg.sunIntensity;
 
-  // Single crisp texel-snapped shadow cascade on medium/high; dual-cascade hero shadow only on ultra!
-  const useHeroCascade = qCfg.shadows && quality === 'ultra';
-  const dirLight = new THREE.DirectionalLight(trackCfg.sunColor, sunIntensity * (useHeroCascade ? 0.58 : 1.0));
+  // Single ultra-crisp texel-snapped shadow cascade (1024 on medium/high, razor-sharp 2048 tight frustum on ultra — ZERO double shadow pass!)
+  const dirLight = new THREE.DirectionalLight(trackCfg.sunColor, sunIntensity);
   dirLight.position.set(...trackCfg.sunPos);
   dirLight.castShadow = qCfg.shadows;
   dirLight.shadow.mapSize.set(qCfg.shadowMapSize, qCfg.shadowMapSize);
   dirLight.shadow.camera.near = 10;
   dirLight.shadow.camera.far = 750;
-  const dCam = useHeroCascade ? 130 : 72;
+  const dCam = quality === 'ultra' ? 68 : 74;
   dirLight.shadow.camera.left = -dCam;
   dirLight.shadow.camera.right = dCam;
   dirLight.shadow.camera.top = dCam;
   dirLight.shadow.camera.bottom = -dCam;
   dirLight.shadow.camera.updateProjectionMatrix();
-  dirLight.shadow.bias = -0.00032;
-  dirLight.shadow.normalBias = 0.02;
+  dirLight.shadow.bias = -0.00028;
+  dirLight.shadow.normalBias = 0.018;
   group.add(dirLight);
   group.add(dirLight.target);
 
-  let heroShadowLight: THREE.DirectionalLight | undefined;
-  if (useHeroCascade) {
-    heroShadowLight = new THREE.DirectionalLight(trackCfg.sunColor, sunIntensity * 0.44);
-    heroShadowLight.position.set(...trackCfg.sunPos);
-    heroShadowLight.castShadow = true;
-    heroShadowLight.shadow.mapSize.set(1024, 1024);
-    heroShadowLight.shadow.camera.near = 20;
-    heroShadowLight.shadow.camera.far = 700;
-    const hCam = 18;
-    heroShadowLight.shadow.camera.left = -hCam;
-    heroShadowLight.shadow.camera.right = hCam;
-    heroShadowLight.shadow.camera.top = hCam;
-    heroShadowLight.shadow.camera.bottom = -hCam;
-    heroShadowLight.shadow.camera.updateProjectionMatrix();
-    heroShadowLight.shadow.bias = -0.00018;
-    group.add(heroShadowLight);
-    group.add(heroShadowLight.target);
-  }
+  const heroShadowLight: THREE.DirectionalLight | undefined = undefined;
 
   group.add(new THREE.HemisphereLight(trackCfg.hemiSky, trackCfg.hemiGround, trackCfg.hemiIntensity));
   group.add(new THREE.AmbientLight('#ffffff', trackCfg.ambientIntensity));

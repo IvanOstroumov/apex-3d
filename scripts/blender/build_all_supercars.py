@@ -25,6 +25,11 @@ from cars import (
     mustang_gt500,
     bugatti_chiron,
     koenigsegg_jesko,
+    mazda_rx7,
+    subaru_wrx,
+    ferrari_f40,
+    skyline_r34,
+    ford_raptor,
 )
 
 BUILDERS = [
@@ -40,6 +45,11 @@ BUILDERS = [
     ("mustang_gt500", mustang_gt500.build),
     ("bugatti_chiron", bugatti_chiron.build),
     ("koenigsegg_jesko", koenigsegg_jesko.build),
+    ("mazda_rx7", mazda_rx7.build),
+    ("subaru_wrx", subaru_wrx.build),
+    ("ferrari_f40", ferrari_f40.build),
+    ("skyline_r34", skyline_r34.build),
+    ("ford_raptor", ford_raptor.build),
 ]
 
 

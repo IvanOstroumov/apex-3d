@@ -9,7 +9,7 @@
  * - Glowing Carbon-Ceramic Brake Rotor Embers, High-G Wingtip Condensation Vortices & Wet Rooster-Tail Spray
  */
 import * as THREE from 'three';
-import type { CarState, TrackData, WeatherType } from '../core/types';
+import type { CarState, SeasonType, TrackData, WeatherType } from '../core/types';
 import type { CarCollisionEvent } from '../sim/physics';
 
 function createSparkEmberTexture(): THREE.CanvasTexture {
@@ -313,15 +313,20 @@ export class VFXManager {
   private vortex: ParticlePool;
   private rainPoints: THREE.Points | null = null;
   private rainPositions: Float32Array | null = null;
+  private seasonPoints: THREE.Points | null = null;
+  private seasonPositions: Float32Array | null = null;
+  private seasonMode: SeasonType = 'autumn';
+  private seasonClock = 0;
 
   private _backDir = new THREE.Vector3();
   private _wheelPos = new THREE.Vector3();
   private _tmpColor = new THREE.Color();
 
-  constructor(scene: THREE.Scene, weather: WeatherType) {
+  constructor(scene: THREE.Scene, weather: WeatherType, season: SeasonType = 'autumn') {
     this.sparkTex = createSparkEmberTexture();
     this.cloudTex = createVolumetricCloudTexture();
     this.shardTex = createDebrisShardTexture();
+    this.seasonMode = season;
 
     this.sparks = new ParticlePool(1100, this.sparkTex, {
       size: 0.48,
@@ -329,10 +334,10 @@ export class VFXManager {
       hdr: true,
       opacity: 0.96
     });
-    this.smoke = new ParticlePool(850, this.cloudTex, {
-      size: 1.75,
+    this.smoke = new ParticlePool(950, this.cloudTex, {
+      size: 1.85,
       blending: THREE.NormalBlending,
-      opacity: 0.66
+      opacity: 0.68
     });
     this.debris = new ParticlePool(750, this.shardTex, {
       size: 0.34,
@@ -381,7 +386,92 @@ export class VFXManager {
       this.group.add(this.rainPoints);
     }
 
+    this._initSeasonParticles(season);
     scene.add(this.group);
+  }
+
+  private _initSeasonParticles(season: SeasonType) {
+    if (this.seasonPoints) {
+      this.group.remove(this.seasonPoints);
+      this.seasonPoints.geometry.dispose();
+      (this.seasonPoints.material as THREE.Material).dispose();
+      this.seasonPoints = null;
+      this.seasonPositions = null;
+    }
+    this.seasonMode = season;
+    if (season === 'summer') return;
+
+    const count = season === 'winter' ? 750 : 280;
+    this.seasonPositions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      this.seasonPositions[i * 3] = (Math.random() - 0.5) * 95;
+      this.seasonPositions[i * 3 + 1] = Math.random() * 34;
+      this.seasonPositions[i * 3 + 2] = (Math.random() - 0.5) * 95;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.seasonPositions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: season === 'winter' ? '#f2f7ff' : season === 'autumn' ? '#e87a24' : '#ffd9ea',
+      size: season === 'winter' ? 0.32 : 0.42,
+      map: season === 'winter' ? this.cloudTex : this.shardTex,
+      transparent: true,
+      opacity: season === 'winter' ? 0.78 : 0.72,
+      depthWrite: false
+    });
+    this.seasonPoints = new THREE.Points(geo, mat);
+    this.seasonPoints.frustumCulled = false;
+    this.group.add(this.seasonPoints);
+  }
+
+  setSeason(season: SeasonType) {
+    if (this.seasonMode === season) return;
+    this._initSeasonParticles(season);
+  }
+
+  emitBonusBoardShatter(pos: THREE.Vector3, colorHex = '#ff1464') {
+    const c = this._tmpColor.set(colorHex);
+    for (let i = 0; i < 36; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 4 + Math.random() * 14;
+      this.debris.spawn(
+        pos.x + (Math.random() - 0.5) * 1.4,
+        pos.y + 0.9 + Math.random() * 1.0,
+        pos.z + (Math.random() - 0.5) * 1.4,
+        Math.cos(a) * spd,
+        3.5 + Math.random() * 7.5,
+        Math.sin(a) * spd,
+        c.r, c.g, c.b,
+        0.85 + Math.random() * 0.55,
+        1.1, 0.5, pos.y
+      );
+    }
+    for (let i = 0; i < 24; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 6 + Math.random() * 14;
+      this.sparks.spawn(
+        pos.x, pos.y + 1.2, pos.z,
+        Math.cos(a) * spd, 4 + Math.random() * 8, Math.sin(a) * spd,
+        c.r * 2.5, c.g * 2.5, c.b * 2.5,
+        0.55 + Math.random() * 0.35, 1.2, 0.25, pos.y
+      );
+    }
+  }
+
+  emitFireworksBurst(pos: THREE.Vector3, colorHex = '#ff1464') {
+    const c = this._tmpColor.set(colorHex);
+    for (let i = 0; i < 42; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      const spd = 12 + Math.random() * 16;
+      this.sparks.spawn(
+        pos.x, pos.y, pos.z,
+        Math.sin(phi) * Math.cos(theta) * spd,
+        Math.cos(phi) * spd + 4,
+        Math.sin(phi) * Math.sin(theta) * spd,
+        c.r * 3.0, c.g * 3.0, c.b * 3.0,
+        0.95 + Math.random() * 0.6, 1.4, 0.2, -999
+      );
+    }
   }
 
   emitSparks(pos: THREE.Vector3, backDir: THREE.Vector3, count = 6, speed = 18) {
@@ -427,7 +517,6 @@ export class VFXManager {
       );
     }
 
-    // Carbon-fiber aero splinters & shock dust puff
     const shardCount = Math.floor(10 + intensity * 18);
     for (let i = 0; i < shardCount; i++) {
       const a = Math.random() * Math.PI * 2;
@@ -468,13 +557,9 @@ export class VFXManager {
     }
   }
 
-  /**
-   * Specialized VFX for Car-to-Car Collisions (Wheel-to-wheel rub vs Rear-End wing shatter vs Side Slam)
-   */
   emitCarCollisionVFX(ev: CarCollisionEvent) {
     this.emitCollisionBurst(ev.pos, ev.intensity);
     if (ev.type === 'rear_end' || ev.intensity > 0.35) {
-      // Team-painted carbon bodywork splinters flying off the front wing / endplate!
       const c = this._tmpColor.set(ev.primaryColor || '#e10600');
       const count = Math.floor(8 + ev.intensity * 14);
       for (let i = 0; i < count; i++) {
@@ -500,53 +585,67 @@ export class VFXManager {
     }
   }
 
-  emitTireSmoke(pos: THREE.Vector3, backDir: THREE.Vector3, isOffTrack = false, theme = 'monza', isRainSpray = false, intensity = 1.0) {
-    let r = 0.88, g = 0.90, b = 0.94;
+  emitTireSmoke(
+    pos: THREE.Vector3,
+    backDir: THREE.Vector3,
+    isOffTrack = false,
+    theme = 'monza',
+    isRainSpray = false,
+    intensity = 1.0,
+    surfaceType?: string
+  ) {
+    let r = 0.90, g = 0.92, b = 0.95;
     if (isRainSpray) {
       r = 0.76; g = 0.84; b = 0.93;
-    } else if (isOffTrack) {
+    } else if (surfaceType === 'snow' || surfaceType === 'ice') {
+      r = 0.94; g = 0.97; b = 1.0;
+    } else if (surfaceType === 'dirt' || isOffTrack) {
       if (theme === 'desert') { r = 0.88; g = 0.67; b = 0.42; }
       else if (theme === 'alpine') { r = 0.52; g = 0.46; b = 0.38; }
-      else { r = 0.56; g = 0.49; b = 0.37; }
+      else { r = 0.62; g = 0.52; b = 0.38; }
     }
-    const startScl = isRainSpray ? 0.55 : 0.48 + intensity * 0.25;
-    const endScl = isRainSpray ? 2.45 : isOffTrack ? 2.65 : 2.25 + intensity * 0.85;
+    const startScl = isRainSpray ? 0.55 : 0.52 + intensity * 0.30;
+    const endScl = isRainSpray ? 2.45 : isOffTrack ? 2.75 : 2.50 + intensity * 1.05;
     this.smoke.spawn(
-      pos.x + (Math.random() - 0.5) * 0.32,
-      pos.y + 0.16,
-      pos.z + (Math.random() - 0.5) * 0.32,
+      pos.x + (Math.random() - 0.5) * 0.34,
+      pos.y + 0.18,
+      pos.z + (Math.random() - 0.5) * 0.34,
       backDir.x * (2.5 + Math.random() * 3.0) + (Math.random() - 0.5) * 2.4,
-      (isRainSpray ? 2.2 : 1.0) + Math.random() * 1.5,
+      (isRainSpray ? 2.2 : 1.15) + Math.random() * 1.6,
       backDir.z * (2.5 + Math.random() * 3.0) + (Math.random() - 0.5) * 2.4,
       r, g, b,
-      isRainSpray ? 0.34 + Math.random() * 0.25 : 0.52 + Math.random() * 0.38,
+      isRainSpray ? 0.34 + Math.random() * 0.25 : 0.58 + Math.random() * 0.42,
       startScl,
       endScl
     );
   }
 
-  /**
-   * Emits torn grass blades, dirt clods, and gravel stones kicked up by off-track tires!
-   */
-  emitOffTrackClods(pos: THREE.Vector3, backDir: THREE.Vector3, theme: string, carSpeed: number) {
+  emitOffTrackClods(pos: THREE.Vector3, backDir: THREE.Vector3, theme: string, carSpeed: number, surfaceType?: string) {
     const count = carSpeed > 45 ? 3 : 2;
     const kickSpd = Math.min(18, carSpeed * 0.28);
     for (let i = 0; i < count; i++) {
-      const isGrass = theme !== 'desert' && theme !== 'city' && Math.random() < 0.58;
       let r: number, g: number, b: number;
-      if (isGrass) {
-        r = 0.22 + Math.random() * 0.12;
-        g = 0.46 + Math.random() * 0.18;
-        b = 0.14 + Math.random() * 0.08;
-      } else if (theme === 'desert') {
-        r = 0.82 + Math.random() * 0.10;
-        g = 0.60 + Math.random() * 0.10;
-        b = 0.34 + Math.random() * 0.08;
+      if (surfaceType === 'snow' || surfaceType === 'ice') {
+        r = 0.92; g = 0.96; b = 1.0;
+      } else if (surfaceType === 'dirt') {
+        r = 0.48 + Math.random() * 0.12;
+        g = 0.36 + Math.random() * 0.10;
+        b = 0.23 + Math.random() * 0.08;
       } else {
-        // Dark earth / gravel clod
-        r = 0.34 + Math.random() * 0.10;
-        g = 0.27 + Math.random() * 0.08;
-        b = 0.19 + Math.random() * 0.06;
+        const isGrass = theme !== 'desert' && theme !== 'city' && Math.random() < 0.58;
+        if (isGrass) {
+          r = 0.22 + Math.random() * 0.12;
+          g = 0.46 + Math.random() * 0.18;
+          b = 0.14 + Math.random() * 0.08;
+        } else if (theme === 'desert') {
+          r = 0.82 + Math.random() * 0.10;
+          g = 0.60 + Math.random() * 0.10;
+          b = 0.34 + Math.random() * 0.08;
+        } else {
+          r = 0.34 + Math.random() * 0.10;
+          g = 0.27 + Math.random() * 0.08;
+          b = 0.19 + Math.random() * 0.06;
+        }
       }
 
       this.debris.spawn(
@@ -565,17 +664,23 @@ export class VFXManager {
     }
   }
 
-  updateForCars(cars: CarState[], track: TrackData, weather: WeatherType, focusPos: THREE.Vector3, dt: number) {
+  updateForCars(
+    cars: CarState[],
+    track: TrackData | null,
+    weather: WeatherType,
+    focusPos: THREE.Vector3,
+    dt: number
+  ) {
     const backDir = this._backDir;
     const wheelPos = this._wheelPos;
-    const theme = track.config.theme;
+    const theme = track?.config.theme ?? (this.seasonMode === 'winter' ? 'alpine' : 'monza');
 
     for (let i = 0; i < cars.length; i++) {
       const car = cars[i];
       if (!car.isPlayer) {
         const ddx = car.pos.x - focusPos.x;
         const ddz = car.pos.z - focusPos.z;
-        if (ddx * ddx + ddz * ddz > 14400) continue; // Cull particles > 120m away
+        if (ddx * ddx + ddz * ddz > 14400) continue;
       }
       const sinY = Math.sin(car.yaw);
       const cosY = Math.cos(car.yaw);
@@ -584,8 +689,8 @@ export class VFXManager {
       backDir.set(-sinY, 0, -cosY);
       const absSpd = Math.abs(car.speed);
 
-      // 1. Titanium underfloor plank sparks (> 225 km/h compression, porpoising, or curb strikes)
-      if (car.speed > 60 && !car.offTrack) {
+      // 1. Underfloor sparks on F1 cars or hard landings
+      if (car.speed > 62 && !car.offTrack && !car.airborne && (!car.team.vehicleModelId || car.team.vehicleModelId === 'f1_gp')) {
         const lowFloor = car.rideHeightR < 17.5 ? 0.35 : 0;
         const sparkChance = car.onCurb ? 0.92 : (car.speed > 76 ? 0.52 + lowFloor : 0.22);
         if (Math.random() < sparkChance) {
@@ -594,33 +699,33 @@ export class VFXManager {
         }
       }
 
-      // 2. Curb strike dust puffs when riding sausage curbs at speed
+      // 2. Curb strike dust puffs
       if (car.onCurb && absSpd > 32 && Math.random() < 0.45) {
         const curbSide = car._tInfo.lateral >= 0 ? 0.95 : -0.95;
         wheelPos.set(car.pos.x + rightX * curbSide, car.pos.y, car.pos.z + rightZ * curbSide);
         this.emitTireSmoke(wheelPos, backDir, false, theme, false, 0.55);
       }
 
-      // 3. Wall impact sparks & carbon shards
+      // 3. Wall impact sparks & shards
       if (car.wallImpact > 0.14) {
         this.emitCollisionBurst(car.pos, car.wallImpact);
       }
 
-      // 4. Front lockup smoke + glowing carbon-brake rotor dust embers + persistent asphalt skidmarks!
-      if (car.frontLockup > 0.18 && absSpd > 12 && !car.offTrack) {
+      // 4. Front lockup smoke
+      if (car.frontLockup > 0.18 && absSpd > 12 && !car.offTrack && !car.airborne) {
         for (const side of [-0.94, 0.94]) {
           const wx = car.pos.x + sinY * 1.72 + rightX * side;
           const wz = car.pos.z + cosY * 1.72 + rightZ * side;
-          track.addSkidmark(wx, car.pos.y, wz, car.yaw, car.frontLockup);
+          track?.addSkidmark(wx, car.pos.y, wz, car.yaw, car.frontLockup);
           if (Math.random() < 0.82) {
             wheelPos.set(wx, car.pos.y, wz);
-            this.emitTireSmoke(wheelPos, backDir, false, theme, false, car.frontLockup);
+            this.emitTireSmoke(wheelPos, backDir, false, theme, false, car.frontLockup, car.surfaceType);
           }
         }
       }
 
-      // Glowing incandescent carbon-brake dust under heavy braking zones (> 640°C)
-      if (car.brakeInput > 0.65 && car.brakeTemp > 620 && absSpd > 28 && Math.random() < 0.65) {
+      // Glowing brake dust under heavy braking
+      if (car.brakeInput > 0.65 && car.brakeTemp > 620 && absSpd > 28 && !car.airborne && Math.random() < 0.65) {
         for (const side of [-0.92, 0.92]) {
           const wx = car.pos.x + sinY * 1.68 + rightX * side;
           const wz = car.pos.z + cosY * 1.68 + rightZ * side;
@@ -636,105 +741,83 @@ export class VFXManager {
         }
       }
 
-      // 5. Rear wheelspin / drift / launch burnout smoke + Off-Track Grass Blades, Dirt Clods & Dust Plumes!
-      const isDrifting = Math.abs(car.lateralSpeed) > 3.2 && absSpd > 14;
-      if ((car.slipRatio > 0.36 && absSpd > 8) || isDrifting || (car.offTrack && absSpd > 10)) {
+      // 5. Dense Drift Smoke, Handbrake Burnout, Off-Road Dirt/Snow Plumes!
+      const isDrifting = Boolean(car.isDrifting) || (Math.abs(car.lateralSpeed) > 2.8 && absSpd > 12) || ((car.handbrakeInput ?? 0) > 0.25 && absSpd > 8);
+      const isLooseSurface = car.surfaceType === 'dirt' || car.surfaceType === 'grass' || car.surfaceType === 'snow';
+      if (!car.airborne && ((car.slipRatio > 0.34 && absSpd > 8) || isDrifting || ((car.offTrack || isLooseSurface) && absSpd > 10))) {
+        const driftBoost = isDrifting ? 1.25 : 0.75;
         for (const side of [-0.96, 0.96]) {
-          const wx = car.pos.x - sinY * 1.70 + rightX * side;
-          const wz = car.pos.z - cosY * 1.70 + rightZ * side;
-          if (!car.offTrack && (car.slipRatio > 0.42 || isDrifting)) {
-            track.addSkidmark(wx, car.pos.y, wz, car.yaw, Math.max(car.slipRatio, 0.55));
+          const wx = car.pos.x - sinY * 1.68 + rightX * side;
+          const wz = car.pos.z - cosY * 1.68 + rightZ * side;
+          if (!car.offTrack && (car.slipRatio > 0.40 || isDrifting)) {
+            track?.addSkidmark(wx, car.pos.y, wz, car.yaw, Math.max(car.slipRatio, 0.6));
           }
           wheelPos.set(wx, car.pos.y, wz);
-          if (Math.random() < 0.78) {
-            this.emitTireSmoke(wheelPos, backDir, car.offTrack, theme, false, Math.max(car.slipRatio, 0.7));
+          if (Math.random() < (isDrifting ? 0.92 : 0.75)) {
+            this.emitTireSmoke(wheelPos, backDir, car.offTrack || isLooseSurface, theme, false, Math.max(car.slipRatio, driftBoost), car.surfaceType);
           }
-          if (car.offTrack && Math.random() < 0.75) {
-            this.emitOffTrackClods(wheelPos, backDir, theme, absSpd);
+          if ((car.offTrack || isLooseSurface) && Math.random() < 0.72) {
+            this.emitOffTrackClods(wheelPos, backDir, theme, absSpd, car.surfaceType);
           }
         }
-        // Front tires also kick up grass/dirt when steering off-track
-        if (car.offTrack && absSpd > 18 && Math.random() < 0.55) {
+        if ((car.offTrack || isLooseSurface) && absSpd > 18 && Math.random() < 0.50) {
           for (const side of [-0.94, 0.94]) {
-            wheelPos.set(car.pos.x + sinY * 1.70 + rightX * side, car.pos.y, car.pos.z + cosY * 1.70 + rightZ * side);
-            this.emitOffTrackClods(wheelPos, backDir, theme, absSpd * 0.8);
+            wheelPos.set(car.pos.x + sinY * 1.68 + rightX * side, car.pos.y, car.pos.z + cosY * 1.68 + rightZ * side);
+            this.emitOffTrackClods(wheelPos, backDir, theme, absSpd * 0.8, car.surfaceType);
           }
         }
       }
 
-      // 6. High-G Cornering Tire Marble Shedding & Aero Rear-Wingtip Condensation Vortices!
-      if (!car.offTrack && absSpd > 58) {
-        if (Math.abs(car.gLat) > 2.6 && Math.random() < 0.35) {
-          // Shed hot rubber marble from loaded outer rear tire
-          const outerSide = car.gLat > 0 ? 0.96 : -0.96;
-          this.debris.spawn(
-            car.pos.x - sinY * 1.75 + rightX * outerSide,
-            car.pos.y + 0.14,
-            car.pos.z - cosY * 1.75 + rightZ * outerSide,
-            backDir.x * (absSpd * 0.22) + (Math.random() - 0.5) * 2.5,
-            1.2 + Math.random() * 2.2,
-            backDir.z * (absSpd * 0.22) + (Math.random() - 0.5) * 2.5,
-            0.12, 0.12, 0.14,
-            0.45 + Math.random() * 0.25,
-            0.45, 0.35, car.pos.y
+      // 6. Wingtip Vortices (F1 / hypercars at high speed)
+      if (!car.offTrack && !car.airborne && absSpd > 68 && !car.drsActive && Math.random() < 0.52) {
+        for (const tipSide of [-0.52, 0.52]) {
+          this.vortex.spawn(
+            car.pos.x - sinY * 2.38 + rightX * tipSide,
+            car.pos.y + 0.88,
+            car.pos.z - cosY * 2.38 + rightZ * tipSide,
+            backDir.x * (absSpd * 0.15),
+            0.15 + (Math.random() - 0.5) * 0.3,
+            backDir.z * (absSpd * 0.15),
+            0.85, 0.92, 1.0,
+            0.14 + Math.random() * 0.08,
+            0.38, 1.15
           );
         }
-
-        // Wingtip pressure-drop condensation vortex trails (> 250 km/h or humid/high-G)
-        if ((absSpd > 70 || weather === 'rain') && !car.drsActive && Math.random() < 0.68) {
-          for (const tipSide of [-0.52, 0.52]) {
-            this.vortex.spawn(
-              car.pos.x - sinY * 2.38 + rightX * tipSide,
-              car.pos.y + 0.88,
-              car.pos.z - cosY * 2.38 + rightZ * tipSide,
-              backDir.x * (absSpd * 0.15),
-              0.15 + (Math.random() - 0.5) * 0.3,
-              backDir.z * (absSpd * 0.15),
-              0.85, 0.92, 1.0,
-              0.14 + Math.random() * 0.08,
-              0.38, 1.15
-            );
-          }
-        }
       }
 
-      // 7. Dense Wet Weather Rooster-Tail Water Spray & Diffuser Plume!
-      if (weather === 'rain' && car.speed > 22 && !car.inTunnel) {
+      // 7. Rain Spray
+      if (weather === 'rain' && car.speed > 22 && !car.inTunnel && !car.airborne) {
         if (Math.random() < 0.82) {
           for (const side of [-0.92, 0.92]) {
             wheelPos.set(car.pos.x - sinY * 2.1 + rightX * side, car.pos.y + 0.18, car.pos.z - cosY * 2.1 + rightZ * side);
             this.emitTireSmoke(wheelPos, backDir, false, theme, true, 1.1);
           }
-          // Central Venturi diffuser upwash rooster-tail plume
-          wheelPos.set(car.pos.x - sinY * 2.45, car.pos.y + 0.32, car.pos.z - cosY * 2.45);
-          this.emitTireSmoke(wheelPos, backDir, false, theme, true, 1.35);
         }
       }
 
-      // 8. HDR Violet-Cyan-Gold Backfire Afterburner Plume from Central Triple Exhaust!
-      const isOverrunPop = car.rpm > 10200 && car.throttleInput < 0.25 && Math.random() < 0.52;
-      const isHighRpmFlame = car.rpm > 11300 && Math.random() < 0.72;
-      if (car.justShifted || car.justDownshifted || car.shiftFlameTimer > 0 || isOverrunPop || isHighRpmFlame) {
-        const burstCount = car.justShifted || car.justDownshifted ? 12 : 4;
-        const exhX = car.pos.x - sinY * 2.34;
+      // 8. HDR Exhaust Backfire Flames on shift / lift-off overrun / boost!
+      const maxR = car.team.physics.maxRpm ?? 9000;
+      const isOverrunPop = car.rpm > maxR * 0.74 && car.throttleInput < 0.25 && Math.random() < 0.45;
+      const isBoostFlame = car.ersActive && Math.random() < 0.55;
+      if (car.justShifted || car.justDownshifted || car.shiftFlameTimer > 0 || isOverrunPop || isBoostFlame) {
+        const burstCount = car.justShifted || car.justDownshifted ? 10 : 4;
+        const exhX = car.pos.x - sinY * 2.28;
         const exhY = car.pos.y + 0.37;
-        const exhZ = car.pos.z - cosY * 2.34;
+        const exhZ = car.pos.z - cosY * 2.28;
         for (let k = 0; k < burstCount; k++) {
-          const pipeIdx = k % 3;
-          const offLat = pipeIdx === 0 ? 0 : (pipeIdx === 1 ? -0.055 : 0.055);
-          const offY = pipeIdx === 0 ? 0.015 : -0.022;
-          const jetSpd = car.speed * 0.35 + 12 + Math.random() * 10;
+          const offLat = k % 2 === 0 ? -0.32 : 0.32;
+          const jetSpd = Math.abs(car.speed) * 0.35 + 11 + Math.random() * 9;
           const isCore = k % 2 === 0;
           this.flames.spawn(
             exhX + rightX * offLat + (Math.random() - 0.5) * 0.03,
-            exhY + offY + (Math.random() - 0.5) * 0.03,
+            exhY + (Math.random() - 0.5) * 0.03,
             exhZ + rightZ * offLat + (Math.random() - 0.5) * 0.03,
             -sinY * jetSpd + (Math.random() - 0.5) * 1.4,
             (Math.random() - 0.3) * 0.9,
             -cosY * jetSpd + (Math.random() - 0.5) * 1.4,
-            isCore ? 2.9 : 2.4,
-            isCore ? 1.55 : 0.35,
-            isCore ? 3.2 : 1.95,
+            isCore ? 2.9 : 2.6,
+            isCore ? 1.55 : 0.55,
+            isCore ? 3.2 : 1.15,
             0.07 + Math.random() * 0.08,
             0.95,
             0.25
@@ -743,7 +826,7 @@ export class VFXManager {
       }
     }
 
-    // Update falling rain volume centered on player
+    // Update falling rain volume
     if (this.rainPoints && this.rainPositions) {
       const rp = this.rainPositions;
       for (let i = 0; i < rp.length; i += 3) {
@@ -757,8 +840,27 @@ export class VFXManager {
       this.rainPoints.geometry.attributes.position.needsUpdate = true;
     }
 
+    // Update seasonal ambient particles (Winter Snow / Autumn Leaves / Spring Petals)
+    if (this.seasonPoints && this.seasonPositions) {
+      this.seasonClock += dt;
+      const sp = this.seasonPositions;
+      const fallSpd = this.seasonMode === 'winter' ? 5.5 : 2.6;
+      const driftAmp = this.seasonMode === 'winter' ? 2.4 : 4.2;
+      for (let i = 0; i < sp.length; i += 3) {
+        sp[i] += Math.sin(this.seasonClock * 1.4 + i) * driftAmp * dt;
+        sp[i + 1] -= fallSpd * dt;
+        sp[i + 2] += Math.cos(this.seasonClock * 1.1 + i) * driftAmp * 0.7 * dt;
+        if (sp[i + 1] < focusPos.y - 2 || Math.abs(sp[i] - focusPos.x) > 55 || Math.abs(sp[i + 2] - focusPos.z) > 55) {
+          sp[i] = focusPos.x + (Math.random() - 0.5) * 95;
+          sp[i + 1] = focusPos.y + 14 + Math.random() * 22;
+          sp[i + 2] = focusPos.z + (Math.random() - 0.5) * 95;
+        }
+      }
+      this.seasonPoints.geometry.attributes.position.needsUpdate = true;
+    }
+
     this.sparks.update(dt, -17.5, 1.35, { bounceRestitution: 0.48, thermalCool: true });
-    this.smoke.update(dt, 1.35, 2.1, { turbulence: 3.2 });
+    this.smoke.update(dt, 1.35, 2.0, { turbulence: 3.4 });
     this.debris.update(dt, -16.0, 1.1, { bounceRestitution: 0.38 });
     this.flames.update(dt, 0.9, 3.8);
     this.vortex.update(dt, 0.4, 2.8, { turbulence: 1.5 });
@@ -777,6 +879,10 @@ export class VFXManager {
     if (this.rainPoints) {
       this.rainPoints.geometry.dispose();
       (this.rainPoints.material as THREE.Material).dispose();
+    }
+    if (this.seasonPoints) {
+      this.seasonPoints.geometry.dispose();
+      (this.seasonPoints.material as THREE.Material).dispose();
     }
   }
 }

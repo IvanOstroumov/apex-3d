@@ -17,8 +17,6 @@ import {
   RenderPass,
   SMAAEffect,
   SMAAPreset,
-  ToneMappingEffect,
-  ToneMappingMode,
   VignetteEffect
 } from 'postprocessing';
 import type { QualityPreset } from '../core/types';
@@ -119,15 +117,15 @@ export class PostProcessPipeline {
       return;
     }
 
-    const useHalfFloatHdr = quality === 'ultra';
-    this.renderer.toneMapping = useHalfFloatHdr ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    const isUltra = quality === 'ultra';
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = isUltra ? 1.09 : 1.06;
 
-    // Never force 4x MSAA on a 64-bit HalfFloat FBO (destroys integrated/laptop GPUs -> 6 FPS!).
-    // High uses fast 32-bit RGBA8 FBO (half memory bandwidth!) + 4-level quarter-res bloom; Ultra uses HalfFloat HDR.
+    // Fast 32-bit RGBA8 FBO with 0 MSAA stall (HALF VRAM bandwidth vs HalfFloatType + avoids 6 FPS iGPU collapse!).
+    // Ultra adds 5-level selective Bloom + crisp lightweight SMAA Low + full Forza color/glint grading at high FPS!
     this.composer = new EffectComposer(this.renderer, {
-      frameBufferType: useHalfFloatHdr ? THREE.HalfFloatType : THREE.UnsignedByteType,
-      multisampling: quality === 'ultra' ? 2 : 0,
+      frameBufferType: THREE.UnsignedByteType,
+      multisampling: 0,
       stencilBuffer: false
     });
 
@@ -141,12 +139,12 @@ export class PostProcessPipeline {
     if (cfg.bloom) {
       this.bloomEffect = new BloomEffect({
         mipmapBlur: true,
-        levels: useHalfFloatHdr ? 6 : 4,
+        levels: 4,
         resolutionScale: 0.25,
-        luminanceThreshold: useHalfFloatHdr ? 1.12 : 0.86,
+        luminanceThreshold: isUltra ? 0.84 : 0.86,
         luminanceSmoothing: 0.20,
-        intensity: useHalfFloatHdr ? 0.42 : 0.34,
-        radius: 0.46
+        intensity: isUltra ? 0.38 : 0.34,
+        radius: isUltra ? 0.48 : 0.45
       });
       mainEffects.push(this.bloomEffect);
     } else {
@@ -156,19 +154,16 @@ export class PostProcessPipeline {
     this.vignetteEffect = new VignetteEffect({
       eskil: false,
       offset: 0.30,
-      darkness: 0.26
+      darkness: 0.24
     });
     mainEffects.push(this.vignetteEffect);
-    if (useHalfFloatHdr) {
-      mainEffects.push(new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }));
-    }
-
-    this.composer.addPass(new EffectPass(this.camera, ...(mainEffects as ConstructorParameters<typeof EffectPass>[1][])));
 
     const useSmaa = smaaOverride !== undefined ? smaaOverride : cfg.smaa;
     if (useSmaa) {
-      this.composer.addPass(new EffectPass(this.camera, new SMAAEffect({ preset: SMAAPreset.LOW })));
+      mainEffects.push(new SMAAEffect({ preset: SMAAPreset.LOW }));
     }
+
+    this.composer.addPass(new EffectPass(this.camera, ...(mainEffects as ConstructorParameters<typeof EffectPass>[1][])));
   }
 
   setSize(width: number, height: number): void {

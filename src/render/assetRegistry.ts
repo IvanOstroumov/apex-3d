@@ -205,7 +205,8 @@ class FH6AssetRegistry {
     const supercarIds = [
       'audi_r8', 'porsche_911_gt3', 'ferrari_488', 'lambo_huracan',
       'nissan_gtr', 'bmw_m4', 'mclaren_720s', 'amg_gt',
-      'corvette_c8', 'mustang_gt500', 'bugatti_chiron', 'koenigsegg_jesko'
+      'corvette_c8', 'mustang_gt500', 'bugatti_chiron', 'koenigsegg_jesko',
+      'mazda_rx7', 'subaru_wrx', 'ferrari_f40', 'skyline_r34', 'ford_raptor'
     ];
 
     const [pbrSettled, hdriSettled, coreGlbSettled, supercarSettled] = await Promise.all([

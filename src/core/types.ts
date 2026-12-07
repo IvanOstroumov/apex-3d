@@ -1,14 +1,25 @@
 import type * as THREE from 'three';
 
 export type WeatherType = 'dry' | 'overcast' | 'rain' | 'dynamic';
-export type TimeOfDayType = 'day' | 'sunset' | 'night';
+export type TimeOfDayType = 'day' | 'sunset' | 'dawn' | 'night';
+export type SeasonType = 'spring' | 'summer' | 'autumn' | 'winter';
 export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra';
+export type PIClass = 'D' | 'C' | 'B' | 'A' | 'S1' | 'S2' | 'X';
+export type RarityTier = 'common' | 'rare' | 'epic' | 'legendary' | 'forza_edition';
+export type SurfaceType = 'asphalt' | 'wet' | 'dirt' | 'grass' | 'snow' | 'ice';
+export type UnlockSource = 'starter' | 'autoshow' | 'wheelspin' | 'barn_find';
 export type GameMode =
+  | 'open_world'
   | 'quick_race'
   | 'weekend'
   | 'championship'
   | 'time_attack'
   | 'track_day'
+  | 'drift'
+  | 'drag'
+  | 'hillclimb'
+  | 'street_scene'
+  | 'rally'
   | 'knockout'
   | 'team_race'
   | 'cops_robbers'
@@ -20,7 +31,7 @@ export type ERSMode = 'none' | 'medium' | 'overtake' | 'hotlap';
 export type SetupPresetId = 'balanced' | 'low_drag' | 'high_downforce' | 'anti_understeer' | 'anti_oversteer';
 export type RaceFlag = 'GREEN' | 'YELLOW' | 'VSC' | 'BLUE';
 export type ShifterMode = 'paddles' | 'sequential' | 'h_pattern';
-export type PaintFinishType = 'default' | 'metallic' | 'matte' | 'pearl' | 'chrome';
+export type PaintFinishType = 'default' | 'metallic' | 'matte' | 'pearl' | 'chameleon' | 'carbon' | 'chrome';
 export type LiveryStyleType = 'stock' | 'stripes' | 'carbon_hood' | 'apex_pro';
 export type VehicleModelId =
   | 'f1_gp'
@@ -35,7 +46,12 @@ export type VehicleModelId =
   | 'corvette_c8'
   | 'mustang_gt500'
   | 'bugatti_chiron'
-  | 'koenigsegg_jesko';
+  | 'koenigsegg_jesko'
+  | 'mazda_rx7'
+  | 'subaru_wrx'
+  | 'ferrari_f40'
+  | 'skyline_r34'
+  | 'ford_raptor';
 
 export type EngineToneType =
   | 'ferrari'
@@ -48,7 +64,9 @@ export type EngineToneType =
   | 'flat6_boxer'
   | 'v8_supercharged'
   | 'w16_quadturbo'
-  | 'i6_turbo';
+  | 'i6_turbo'
+  | 'rotary_rx7'
+  | 'rally_boxer';
 
 export interface SetupPresetSpec {
   id: SetupPresetId;
@@ -85,13 +103,18 @@ export interface TeamConfig {
   number: number;
   aiNumber: number;
   tagline: string;
-  vehicleCategory?: 'f1' | 'supercar' | 'hypercar' | 'sport' | 'muscle';
+  vehicleCategory?: 'f1' | 'supercar' | 'hypercar' | 'sport' | 'muscle' | 'drift' | 'rally' | 'offroad' | 'classic';
   vehicleModelId?: VehicleModelId;
   drivetrainLabel?: 'RWD' | 'AWD';
   powerHP?: number;
   topSpeedKmh?: number;
   bodyStyle?: 'f1' | 'mid_wedge' | 'gt_coupe' | 'hyper_fin' | 'muscle_fastback';
   wingStyle?: 'swan_gt3' | 'active_hyper' | 'ducktail' | 'low_drag';
+  // Career Economy & Rarity (v2.0)
+  priceCR?: number;
+  rarity?: RarityTier;
+  unlockSource?: UnlockSource;
+  feBonus?: 'credits' | 'drift' | 'speed' | 'xp';
   primaryColor: string;
   secondaryColor: string;
   accentColor: string;
@@ -320,6 +343,21 @@ export interface GameSettings {
   customPaintFinish?: PaintFinishType;
   customLiveryStyle?: LiveryStyleType;
   customRimColor?: string;
+  // v2.0 Horizon Settings
+  teamId?: string;
+  trackId?: string;
+  season?: SeasonType;
+  rewindEnabled?: boolean;
+  driftAssist?: boolean;
+  trafficEnabled?: boolean;
+  trafficDensity?: 'off' | 'low' | 'normal';
+  showFps?: boolean;
+  audioEnabled?: boolean;
+  speedUnits?: 'kmh' | 'mph';
+  hudPreset?: 'horizon' | 'f1' | 'minimal';
+  customPlateText?: string;
+  underglowColor?: string;
+  radioStation?: 'off' | 'pulse' | 'bass' | 'synth';
 }
 
 export interface TelemetryTracePoint {
@@ -367,6 +405,7 @@ export interface CarState {
   throttleInput: number;
   brakeInput: number;
   clutchInput?: number;
+  handbrakeInput?: number;
   steerInput: number;
   drsInput: boolean;
   ersInput: boolean;
@@ -428,6 +467,25 @@ export interface CarState {
   wallImpact: number;
   carImpact: number;
   _tInfo: TrackQueryResult;
+
+  // v2.0 Open-World, Drift, Jump & Upgrade Physics State
+  surfaceType?: SurfaceType;
+  driftAngleDeg?: number;
+  isDrifting?: boolean;
+  airborne?: boolean;
+  airTime?: number;
+  jumpStartPos?: THREE.Vector3;
+  jumpOriginX?: number;
+  jumpOriginZ?: number;
+  lastJumpDistM?: number;
+  backfirePopTimer?: number;
+  turboSpool?: number;
+  effectiveSpec?: EffectiveCarSpec;
+  plateText?: string;
+  customPlateText?: string;
+  underglowColor?: string;
+  piClass?: PIClass;
+  piScore?: number;
 
   // Race Progress, Sectors & Timing
   lap: number;
@@ -500,4 +558,136 @@ export interface DriverProfileStats {
   fastestLaps: number;
   safetyRating: number; // 0..100 (S/A/B/C/D license)
   skillRating: number;  // ELO-like 1000..2500
+}
+
+// =========================================================================
+// APEX HORIZON 2.0 — CAREER, UPGRADES, WHEELSPINS, SKILL CHAIN & OPEN WORLD
+// =========================================================================
+
+export type TurboUpgradeType = 'none' | 'single' | 'twin' | 'supercharger';
+export type TireUpgradeType = 'street' | 'sport' | 'semislick' | 'slick' | 'drift' | 'rally' | 'snow';
+export type SuspensionUpgradeType = 'stock' | 'race' | 'drift' | 'rally';
+
+export interface CarUpgrades {
+  engineLevel: 0 | 1 | 2 | 3;       // Stock / Street / Sport / Race
+  exhaustLevel: 0 | 1 | 2;          // Stock / Sport / Race (Backfire Pops!)
+  turboType: TurboUpgradeType;      // Stock / Single / Twin / Supercharger
+  drivetrain: 'stock' | 'RWD' | 'AWD';
+  tires: TireUpgradeType;
+  suspension: SuspensionUpgradeType;
+  brakesLevel: 0 | 1 | 2;
+  weightLevel: 0 | 1 | 2;
+  aeroLevel: 0 | 1 | 2;
+  paintColor: string;
+  paintFinish: PaintFinishType;
+  liveryStyle: LiveryStyleType;
+  rimColor: string;
+  caliperColor: string;
+  underglowColor: string;           // '' = off
+  plateText: string;
+  masteryNodes: string[];           // Unlocked Car Mastery node IDs
+}
+
+export interface EffectiveCarSpec {
+  pi: number;                       // 100..999
+  piClass: PIClass;
+  powerHP: number;
+  icePowerKW: number;
+  ersPowerKW: number;
+  mass: number;
+  drivetrain: 'RWD' | 'AWD';
+  mechGrip: number;
+  offroadGrip: number;
+  snowGrip: number;
+  driftGripFactor: number;
+  maxSteerAngleMult: number;        // 1.0..1.42 (Drift suspension 60 deg!)
+  clA: number;
+  cdA: number;
+  maxBrakeForce: number;
+  gearSpeedMult: number;
+  rideHeightOffsetM: number;        // Visual suspension height offset
+  camberRad: number;                // Visual wheel camber
+  backfireEnabled: boolean;
+  turboType: TurboUpgradeType;
+  topSpeedKmh: number;
+  zeroToHundredSec: number;
+  stats10: {
+    speed: number;
+    handling: number;
+    accel: number;
+    launch: number;
+    braking: number;
+    offroad: number;
+  };
+}
+
+export interface WheelspinReward {
+  id: string;
+  type: 'credits' | 'car' | 'paint' | 'horn' | 'title' | 'forzathon';
+  rarity: RarityTier;
+  label: string;
+  sublabel: string;
+  amount?: number;
+  carId?: string;
+  itemValue?: string;
+  accentColor: string;
+}
+
+export interface PRStuntRecord {
+  best: number;
+  stars: 0 | 1 | 2 | 3;
+}
+
+export interface CareerProfileV2 {
+  version: 2;
+  driverName: string;
+  credits: number;
+  xp: number;
+  level: number;
+  prestige: number;
+  forzathonPoints: number;
+  wheelspins: number;
+  superWheelspins: number;
+  skillPoints: number;
+  ownedCarIds: string[];
+  favoriteCarIds: string[];
+  carUpgrades: Record<string, CarUpgrades>;
+  prStuntRecords: Record<string, PRStuntRecord>;
+  eventBestTimes: Record<string, number>;
+  eventBestScores: Record<string, number>;
+  discoveredRoadIds: string[];
+  smashedBoardIds: string[];
+  foundBarnIds: string[];
+  playlistCompletedIds: string[];
+  unlockedPaints: string[];
+  unlockedHorns: string[];
+  equippedHorn: string;
+  unlockedTitles: string[];
+  equippedTitle: string;
+  sandboxUnlockAll: boolean;
+  stats: DriverProfileStats & {
+    totalKmDriven: number;
+    highestSpeedKmh: number;
+    longestJumpM: number;
+    highestSkillChain: number;
+    totalDriftScore: number;
+    dragWins: number;
+    wheelspinsUsed: number;
+  };
+}
+
+export interface SkillChainState {
+  active: boolean;
+  baseScore: number;
+  multiplier: number;
+  maxMultiplier: number;
+  timer: number;
+  maxTimer: number;
+  lastSkillLabel: string;
+  lastSkillPoints: number;
+  skillSongActive: boolean;
+  secondLifeAvailable: boolean;
+  recentSkills: Array<{ label: string; pts: number; time: number }>;
+  bankedToastText: string;
+  bankedToastTimer: number;
 }

@@ -16,6 +16,7 @@ import type {
   CarState,
   ERSMode,
   GameSettings,
+  SurfaceType,
   TeamConfig,
   TireCompoundId,
   TrackData,
@@ -29,12 +30,42 @@ import {
   TIRE_COMPOUNDS
 } from '../core/config';
 
+export interface OpenWorldSurfaceInfo {
+  surfaceY: number;
+  normalX: number;
+  normalY: number;
+  normalZ: number;
+  surfaceType: SurfaceType;
+  onRoad: boolean;
+  inTunnel: boolean;
+  isRamp: boolean;
+  rampSlope?: number;
+  biome: string;
+  roadId?: string;
+  nearestRoadDist: number;
+  worldBoundClamped?: boolean;
+  wallNormalX?: number;
+  wallNormalZ?: number;
+  wallPenetration?: number;
+}
+
+export type OpenWorldQueryFn = (x: number, z: number, y: number) => OpenWorldSurfaceInfo;
+
 const GEAR_MAX_SPEEDS = [0, 26, 39, 51, 63, 74, 84, 94, 114];
 const WHEELBASE_F = 1.66;
 const WHEELBASE_R = 1.76;
 const WHEELBASE = WHEELBASE_F + WHEELBASE_R;
 const CG_HEIGHT = 0.29;
 const YAW_INERTIA = 1140;
+
+export const SURFACE_GRIP_MAP: Record<SurfaceType, number> = {
+  asphalt: 1.0,
+  wet: 0.85,
+  dirt: 0.78,
+  grass: 0.72,
+  snow: 0.68,
+  ice: 0.48
+};
 
 export interface SessionBestSectors {
   sectors: [number, number, number];
@@ -98,6 +129,7 @@ export function createCarState(params: {
 
     throttleInput: 0,
     brakeInput: 0,
+    handbrakeInput: 0,
     steerInput: 0,
     drsInput: false,
     ersInput: false,
@@ -153,6 +185,13 @@ export function createCarState(params: {
     frontLockup: 0,
     wallImpact: 0,
     carImpact: 0,
+
+    surfaceType: track.trackWetness > 0.35 ? 'wet' : 'asphalt',
+    driftAngleDeg: 0,
+    isDrifting: false,
+    airborne: false,
+    airTime: 0,
+    lastJumpDistM: 0,
 
     _tInfo: {
       index: startIdx,
@@ -251,7 +290,21 @@ export function stepCarPhysics(
   if (car.shiftFlameTimer > 0) car.shiftFlameTimer = Math.max(0, car.shiftFlameTimer - dt);
   if (car.shiftCutTimer > 0) car.shiftCutTimer = Math.max(0, car.shiftCutTimer - dt);
 
-  const p = car.team.physics;
+  const baseP = car.team.physics;
+  const spec = car.effectiveSpec;
+  const p = spec
+    ? {
+        ...baseP,
+        icePowerKW: spec.icePowerKW,
+        mass: spec.mass,
+        mechGrip: spec.mechGrip,
+        maxBrakeForce: spec.maxBrakeForce,
+        gearSpeedMult: spec.gearSpeedMult,
+        drivetrain: spec.drivetrain,
+        clA: spec.clA,
+        cdA: spec.cdA
+      }
+    : baseP;
   const baseSetup = SETUP_PRESETS[car.isPlayer ? settings.setupPreset : 'balanced'];
   // Apply custom millimeter setup sliders for player car (Front/Rear Wing, Brake Bias/Pressure, Diff, Susp, Ride Height, Tire PSI)
   const avgWingLoad = (settings.customWingLoad + (settings.customRearWingLoad ?? settings.customWingLoad)) * 0.5;
@@ -631,8 +684,10 @@ export function stepCarPhysics(
       shapedSteer = Math.sign(shapedSteer) * THREE.MathUtils.clamp(Math.pow(normS, gamma) * sens, 0, 1.15);
     }
   }
-  const maxSteerRad = THREE.MathUtils.lerp(0.30, 0.092, THREE.MathUtils.clamp(absV / 90, 0, 1));
+  const steerKitMult = spec?.maxSteerAngleMult ?? 1.0;
+  const maxSteerRad = THREE.MathUtils.lerp(0.30 * steerKitMult, 0.098 * steerKitMult, THREE.MathUtils.clamp(absV / 90, 0, 1));
   const steerAngle = shapedSteer * maxSteerRad;
+  const hb = THREE.MathUtils.clamp(car.handbrakeInput ?? 0, 0, 1);
 
   let fyFront = 0;
   let fyRear = 0;
@@ -643,7 +698,7 @@ export function stepCarPhysics(
     const vLeft = -vLat;
 
     const isAWD = p.drivetrain === 'AWD';
-    const rearStabilityMult = (isAWD ? 1.24 : 1.18) + 0.10 * speedRatio;
+    const rearStabilityMult = ((isAWD ? 1.24 : 1.18) + 0.10 * speedRatio) * (1 - hb * 0.62);
     const bodySlip = Math.atan2(vLeft, vSafe);
     const isCounterSteering = shapedSteer * vLat > 0 || shapedSteer * car.yawRate < -0.05;
     const effectiveSlipF = isCounterSteering ? bodySlip * 0.22 : bodySlip * 0.62;
@@ -651,7 +706,7 @@ export function stepCarPhysics(
     const alphaR = Math.atan2(vLeft - car.yawRate * WHEELBASE_R, vSafe);
 
     const maxGripF = mu * fzFront;
-    const maxGripR = mu * rearStabilityMult * fzRear * (isAWD ? 1.15 : 1.0);
+    const maxGripR = mu * Math.max(0.32, rearStabilityMult) * fzRear * (isAWD ? 1.15 : 1.0);
 
     const useAbs = !car.isPlayer || settings.abs;
     if (fxBrakeFront > maxGripF * 0.93) {
@@ -666,23 +721,23 @@ export function stepCarPhysics(
     const availLatF = Math.sqrt(Math.max(0.32, 1 - Math.pow(fxBrakeFront / (maxGripF + 1), 2)));
     const fyLeftFront = pacejkaLateral(alphaF, mu * availLatF, fzFront);
 
-    const fxRearCmd = fxEngine - fxBrakeRear;
+    const fxRearCmd = fxEngine - fxBrakeRear - hb * 9200;
     const tcLevel = !car.isPlayer ? 'med' : settings.tractionControl;
     const tcLimit = (tcLevel === 'full' ? 0.84 : tcLevel === 'med' ? 0.90 : 0.96) * (isAWD ? 1.12 : 1.0);
     const rearLongFrac = Math.abs(fxRearCmd) / (maxGripR + 1);
     let effFxRear = fxRearCmd;
     if (rearLongFrac > tcLimit) {
-      if (tcLevel !== 'off' && fxRearCmd > 0) {
+      if (tcLevel !== 'off' && fxRearCmd > 0 && hb < 0.2) {
         effFxRear = maxGripR * tcLimit;
         rearSpinExcess = tcLevel === 'full' ? 0.05 : 0.18;
       } else {
-        rearSpinExcess = THREE.MathUtils.clamp((rearLongFrac - tcLimit) * 1.4, 0, 1);
+        rearSpinExcess = THREE.MathUtils.clamp((rearLongFrac - tcLimit) * 1.4 + hb * 0.8, 0, 1);
         effFxRear = Math.sign(fxRearCmd) * maxGripR * (car.offTrack ? 0.78 : 0.91);
       }
     }
-    const minLatR = car.offTrack ? 0.72 : (tcLevel === 'full' ? 0.92 : tcLevel === 'med' ? 0.88 : 0.78);
-    const availLatR = Math.max(minLatR, Math.sqrt(Math.max(0.5, 1 - Math.pow(effFxRear / (maxGripR * 1.25 + 1), 2))));
-    const fyLeftRear = pacejkaLateral(alphaR, mu * rearStabilityMult * availLatR, fzRear);
+    const minLatR = hb > 0.2 ? 0.24 : car.offTrack ? 0.72 : (tcLevel === 'full' ? 0.92 : tcLevel === 'med' ? 0.88 : 0.78);
+    const availLatR = Math.max(minLatR, Math.sqrt(Math.max(0.24, 1 - Math.pow(effFxRear / (maxGripR * 1.25 + 1), 2)))) * (1 - hb * 0.55);
+    const fyLeftRear = pacejkaLateral(alphaR, mu * Math.max(0.3, rearStabilityMult) * availLatR, fzRear);
 
     if (vFwd >= 0) {
       if (fxEngine > 0) fxEngine = Math.max(0, effFxRear);
@@ -696,13 +751,14 @@ export function stepCarPhysics(
     const diffLock = car.isPlayer
       ? (car.throttleInput > 0.25 ? (settings.customDiffOnThrottle ?? 72) : (settings.customDiffOffThrottle ?? 60)) / 70
       : 1.0;
-    const yawTorque = fyLeftFront * WHEELBASE_F - fyLeftRear * WHEELBASE_R;
-    const selfAlignTorque = -vLat * (car.offTrack ? 420 : 480 + speedRatio * 220);
-    const counterSteerDamp = isCounterSteering ? 1.45 : 1.0;
+    const driftKick = hb > 0.25 ? shapedSteer * Math.min(absV, 35) * 48 * hb : 0;
+    const yawTorque = fyLeftFront * WHEELBASE_F - fyLeftRear * WHEELBASE_R + driftKick;
+    const selfAlignTorque = -vLat * (car.offTrack ? 420 : (hb > 0.2 ? 220 : 480) + speedRatio * 220);
+    const counterSteerDamp = isCounterSteering ? (settings.driftAssist !== false ? 1.75 : 1.45) : 1.0;
     const yawDamp = -car.yawRate * (1120 + absV * 50 + (car.offTrack ? 420 : 0)) * diffLock * counterSteerDamp;
     const yawAccel = (yawTorque + selfAlignTorque + yawDamp) / YAW_INERTIA;
 
-    const maxYawRate = car.offTrack ? 1.65 : 2.15;
+    const maxYawRate = hb > 0.2 ? 2.65 : car.offTrack ? 1.65 : 2.15;
     car.yawRate = THREE.MathUtils.clamp(car.yawRate + yawAccel * dt, -maxYawRate, maxYawRate);
     const dYaw = car.yawRate * dt;
     car.yaw += dYaw;
@@ -716,12 +772,17 @@ export function stepCarPhysics(
 
     const aLat = (fyFront + fyRear) / mass;
     vLat += aLat * dt;
-    const latScrubDamp = (car.offTrack ? 4.2 + offTrackSeverity * 2.2 : 3.6 + speedRatio * 1.8) + (absV < 14 ? 4.0 : 0);
+    const latScrubDamp = hb > 0.2
+      ? 1.45
+      : (car.offTrack ? 4.2 + offTrackSeverity * 2.2 : 3.6 + speedRatio * 1.8) + (absV < 14 ? 4.0 : 0);
     vLat *= Math.exp(-latScrubDamp * dt);
 
     car.latAccel = aLat;
-    car.slipRatio = THREE.MathUtils.clamp(Math.max(Math.abs(alphaR) * 2.8, rearSpinExcess, frontLockupAmt), 0, 1);
+    car.slipRatio = THREE.MathUtils.clamp(Math.max(Math.abs(alphaR) * 2.8, rearSpinExcess, frontLockupAmt, hb * 0.9), 0, 1);
     car.frontLockup = frontLockupAmt;
+    const slipDeg = Math.atan2(Math.abs(vLat), Math.max(4, Math.abs(vFwd))) * (180 / Math.PI);
+    car.driftAngleDeg = slipDeg;
+    car.isDrifting = slipDeg > 8.5 && absV > 9.5;
   } else {
     vLat *= Math.exp(-14 * dt);
     car.yawRate = steerAngle * vFwd * 0.48;
@@ -729,7 +790,10 @@ export function stepCarPhysics(
     car.latAccel = 0;
     car.slipRatio = 0;
     car.frontLockup = 0;
+    car.driftAngleDeg = 0;
+    car.isDrifting = false;
   }
+  car.surfaceType = car.offTrack ? 'grass' : (track.trackWetness > 0.35 ? 'wet' : 'asphalt');
 
   const fxNet = fxEngine - fxBrakeFront - fxBrakeRear - fAeroDrag - rollingRes + fSlope;
   const aLong = fxNet / mass;
@@ -1160,3 +1224,577 @@ export function resetCarOnTrack(car: CarState, track: TrackData): void {
   car.wrongWay = false;
   car.aiStuckTimer = 0;
 }
+
+export function createOpenWorldCarState(params: {
+  id: string;
+  team: TeamConfig;
+  number: number;
+  code: string;
+  isPlayer: boolean;
+  spawnPos: THREE.Vector3;
+  spawnYaw: number;
+  settings: GameSettings;
+}): CarState {
+  const { id, team, number, code, isPlayer, spawnPos, spawnYaw, settings } = params;
+  const diff = DIFFICULTY_PRESETS[settings.difficulty];
+  const pos = spawnPos.clone();
+
+  return {
+    id,
+    team,
+    number,
+    code,
+    isPlayer,
+    gridSlot: 0,
+
+    pos,
+    prevPos: pos.clone(),
+    vel: new THREE.Vector3(),
+    yaw: spawnYaw,
+    prevYaw: spawnYaw,
+    roadPitch: 0,
+    roadRoll: 0,
+    speed: 0,
+    lateralSpeed: 0,
+    longAccel: 0,
+    latAccel: 0,
+    yawRate: 0,
+    gLong: 0,
+    gLat: 0,
+
+    rideHeightF: 36,
+    rideHeightR: 40,
+    porpoisingPhase: 0,
+
+    throttleInput: 0,
+    brakeInput: 0,
+    handbrakeInput: 0,
+    steerInput: 0,
+    drsInput: false,
+    ersInput: false,
+    ersMode: 'medium',
+    shiftUpReq: false,
+    shiftDownReq: false,
+
+    gear: 1,
+    rpm: 2400,
+    shiftCutTimer: 0,
+    fuelKg: 45,
+    ersEnergy: GAME_CONSTANTS.ERS_MAX,
+    ersActive: false,
+    ersHarvesting: false,
+    drsAvailable: false,
+    drsActive: false,
+    slipstream: 0,
+    dirtyAir: 0,
+    shiftFlameTimer: 0,
+    justShifted: false,
+    justDownshifted: false,
+
+    compound: 'soft',
+    tireWear: 100,
+    tireSurfaceTemp: 82,
+    tireCoreTemp: 82,
+    tireTemp: 82,
+    graining: 0,
+    blistering: 0,
+    marblePickup: 0,
+    aquaplaning: 0,
+    brakeTemp: 320,
+    wingDamage: 0,
+    diffuserDamage: 0,
+    engineHealth: 100,
+    puncture: false,
+    inPit: false,
+    pitTimer: 0,
+    pitStopsCount: 0,
+    usedCompounds: new Set<TireCompoundId>(['soft']),
+
+    trackLimitWarnings: 0,
+    timePenaltySec: 0,
+    offTrackTimer: 0,
+
+    splineIndex: 0,
+    onTrack: true,
+    onCurb: false,
+    offTrack: false,
+    inTunnel: false,
+    wrongWay: false,
+    slipRatio: 0,
+    frontLockup: 0,
+    wallImpact: 0,
+    carImpact: 0,
+
+    surfaceType: 'asphalt',
+    driftAngleDeg: 0,
+    isDrifting: false,
+    airborne: false,
+    airTime: 0,
+    lastJumpDistM: 0,
+
+    _tInfo: {
+      index: 0,
+      s: 0,
+      t: 0,
+      surfaceY: pos.y,
+      tangentX: Math.sin(spawnYaw),
+      tangentY: 0,
+      tangentZ: Math.cos(spawnYaw),
+      rightX: -Math.cos(spawnYaw),
+      rightZ: Math.sin(spawnYaw),
+      curvature: 0,
+      camber: 0,
+      isPuddle: false,
+      idealLateral: 0,
+      aiTargetSpeed: 55,
+      lateral: 0,
+      onTrack: true,
+      onCurb: false,
+      offTrack: false,
+      wallLimit: 1000,
+      isTunnel: false,
+      isDrsZone: false,
+      isPitZone: false
+    },
+
+    lap: 1,
+    maxLaps: 99,
+    lapStartTime: 0,
+    currentLapTime: 0,
+    bestLapTime: Infinity,
+    lastLapTime: 0,
+    currentSector: 0,
+    sectorStartTime: 0,
+    sectorTimes: [0, 0, 0],
+    bestSectors: [Infinity, Infinity, Infinity],
+    lastSectorStatus: ['none', 'none', 'none'],
+    finished: false,
+    finishTime: 0,
+    raceDistance: 0,
+    prevS: 0,
+    passedHalfway: false,
+
+    aiLaneOffset: 0,
+    aiTargetLane: 0,
+    aiSkill: diff.skillMin + Math.random() * (diff.skillMax - diff.skillMin),
+    aiAggression: 0.5,
+    aiTireCare: 1.0,
+    aiMistakeTimer: 0,
+    aiReactionDelay: 0.1,
+    aiStuckTimer: 0
+  };
+}
+
+export function stepOpenWorldCarPhysics(
+  car: CarState,
+  queryWorld: OpenWorldQueryFn,
+  settings: GameSettings,
+  dt: number,
+  controlsLocked = false
+): OpenWorldSurfaceInfo {
+  car.prevPos.copy(car.pos);
+  car.prevYaw = car.yaw;
+  car.justShifted = false;
+  car.justDownshifted = false;
+  car.wallImpact = 0;
+  car.carImpact = 0;
+  car.lastJumpDistM = 0;
+  if (car.shiftFlameTimer > 0) car.shiftFlameTimer = Math.max(0, car.shiftFlameTimer - dt);
+  if (car.shiftCutTimer > 0) car.shiftCutTimer = Math.max(0, car.shiftCutTimer - dt);
+
+  const baseP = car.team.physics;
+  const spec = car.effectiveSpec;
+  const p = spec
+    ? {
+        ...baseP,
+        icePowerKW: spec.icePowerKW,
+        mass: spec.mass,
+        mechGrip: spec.mechGrip,
+        maxBrakeForce: spec.maxBrakeForce,
+        gearSpeedMult: spec.gearSpeedMult,
+        drivetrain: spec.drivetrain,
+        clA: spec.clA,
+        cdA: spec.cdA
+      }
+    : baseP;
+
+  const surf = queryWorld(car.pos.x, car.pos.z, car.pos.y);
+  car.inTunnel = surf.inTunnel;
+  car.surfaceType = surf.surfaceType;
+  car.onTrack = surf.onRoad;
+  car.offTrack = !surf.onRoad;
+  car.onCurb = false;
+
+  if (controlsLocked) {
+    car.vel.set(0, 0, 0);
+    car.pos.y = surf.surfaceY;
+    car.speed = 0;
+    car.lateralSpeed = 0;
+    car.yawRate = 0;
+    car.gear = 1;
+    car.airborne = false;
+    car.airTime = 0;
+    const maxR = p.maxRpm ?? 9000;
+    const targetRpm = maxR * (0.24 + car.throttleInput * 0.72);
+    car.rpm += (targetRpm - car.rpm) * Math.min(1, dt * 14);
+    return surf;
+  }
+
+  const mass = p.mass + 35;
+  const sinY = Math.sin(car.yaw);
+  const cosY = Math.cos(car.yaw);
+  const fwdX = sinY;
+  const fwdZ = cosY;
+  const rightX = -cosY;
+  const rightZ = sinY;
+
+  let vFwd = car.vel.x * fwdX + car.vel.z * fwdZ;
+  let vLat = car.vel.x * rightX + car.vel.z * rightZ;
+  const absV = Math.abs(vFwd);
+
+  // Boost / Nitrous / ERS on Shift
+  const wantsBoost = (car.ersInput || car.drsInput) && vFwd > 8 && car.ersEnergy > 2;
+  if (wantsBoost) {
+    car.ersActive = true;
+    car.ersEnergy = Math.max(0, car.ersEnergy - 24 * dt);
+  } else {
+    car.ersActive = false;
+    const regen = car.isDrifting ? 18 : car.brakeInput > 0.15 ? 14 : 6;
+    car.ersEnergy = Math.min(GAME_CONSTANTS.ERS_MAX, car.ersEnergy + regen * dt);
+  }
+
+  const speedRatio = THREE.MathUtils.clamp(absV / 95, 0, 1.2);
+  const qDyn = 0.5 * GAME_CONSTANTS.AIR_DENSITY * vFwd * vFwd;
+  const fAeroDrag = qDyn * p.cdA * Math.sign(vFwd);
+  const totalDownforce = qDyn * p.clA;
+  const aeroBal = THREE.MathUtils.clamp(p.aeroBalance, 0.38, 0.56);
+  const fDownFront = totalDownforce * aeroBal;
+  const fDownRear = totalDownforce * (1 - aeroBal);
+
+  const staticWeight = mass * GAME_CONSTANTS.GRAVITY;
+  const staticFront = staticWeight * (WHEELBASE_R / WHEELBASE);
+  const staticRear = staticWeight * (WHEELBASE_F / WHEELBASE);
+  const safeLongAccel = THREE.MathUtils.clamp(car.longAccel, -40, 28);
+  const longTransfer = THREE.MathUtils.clamp((mass * safeLongAccel * CG_HEIGHT) / WHEELBASE, -3400, 3400);
+  const fzFront = Math.max(1200, staticFront + fDownFront - longTransfer);
+  const fzRear = Math.max(1400, staticRear + fDownRear + longTransfer);
+
+  // Multi-surface traction with Off-road / Rally vehicle bonus
+  let surfGrip = SURFACE_GRIP_MAP[surf.surfaceType] ?? 1.0;
+  const isOffroadBuild =
+    car.team.vehicleModelId === 'ford_raptor' ||
+    car.team.vehicleModelId === 'subaru_wrx' ||
+    p.drivetrain === 'AWD';
+  if (isOffroadBuild && (surf.surfaceType === 'dirt' || surf.surfaceType === 'grass' || surf.surfaceType === 'snow')) {
+    surfGrip = Math.min(0.96, surfGrip + 0.16);
+  }
+  const mu = p.mechGrip * surfGrip * 1.12;
+
+  const gearMult = p.gearSpeedMult ?? 1.0;
+  const activeGear = Math.max(1, Math.min(8, car.gear));
+  const gearMaxSpeed = car.gear === -1 ? 22 : GEAR_MAX_SPEEDS[activeGear] * gearMult;
+  const clutchEngage = 1 - THREE.MathUtils.clamp((car.clutchInput ?? 0) * 0.95, 0, 0.95);
+
+  let fxEngine = 0;
+  let fxBrakeFront = 0;
+  let fxBrakeRear = 0;
+  let frontLockupAmt = 0;
+  let rearSpinExcess = 0;
+
+  const isAir = Boolean(car.airborne);
+  const hb = THREE.MathUtils.clamp(car.handbrakeInput ?? 0, 0, 1);
+
+  if (!isAir) {
+    if (car.throttleInput > 0.01 && vFwd >= -0.8 && car.shiftCutTimer <= 0 && car.gear !== 0) {
+      const boostKW = car.ersActive ? Math.max(140, p.ersPowerKW) : 0;
+      const totalPowerWatts = (p.icePowerKW + boostKW) * 1000;
+      const launchBite = p.drivetrain === 'AWD' ? 1.24 : 1.04;
+      const offRoadTorque = surf.onRoad ? 1.0 : (isOffroadBuild ? 0.95 : 0.78);
+      const revLimiterMult = car.gear > 0
+        ? THREE.MathUtils.clamp((gearMaxSpeed * 1.04 - vFwd) / (gearMaxSpeed * 0.07), 0, 1)
+        : 1.0;
+      const gearCap = (car.gear <= 1 ? 15200 : car.gear === 2 ? 15600 : 16200) * launchBite * offRoadTorque;
+      const rawDrive = Math.min(gearCap, totalPowerWatts / Math.max(11.5, vFwd));
+      fxEngine = car.throttleInput * rawDrive * revLimiterMult * clutchEngage;
+    }
+
+    if (car.brakeInput > 0.01) {
+      if (vFwd > 1.0) {
+        const totalBrake = car.brakeInput * p.maxBrakeForce;
+        fxBrakeFront = totalBrake * 0.60;
+        fxBrakeRear = totalBrake * 0.40;
+      } else {
+        fxEngine = -car.brakeInput * 8200;
+      }
+    }
+  }
+
+  // Rolling & off-road resistance
+  const offRoadDrag = surf.surfaceType === 'dirt' ? 140 : surf.surfaceType === 'grass' ? 220 : surf.surfaceType === 'snow' ? 260 : 32;
+  const rollingRes = isAir
+    ? 0
+    : vFwd * (24 + offRoadDrag * (isOffroadBuild ? 0.35 : 0.75)) + Math.sign(vFwd) * (180 + offRoadDrag * 1.8);
+
+  // Road slope gravity component from terrain normal
+  const slopeAlongFwd = -(surf.normalX * fwdX + surf.normalZ * fwdZ);
+  const fSlope = isAir ? 0 : mass * GAME_CONSTANTS.GRAVITY * slopeAlongFwd;
+
+  // Steering shaping + Drift steering angle kit
+  let shapedSteer = car.steerInput;
+  if (car.isPlayer) {
+    const dz = (settings.steerDeadzone ?? 3) / 100;
+    const absS = Math.abs(shapedSteer);
+    if (absS < dz) shapedSteer = 0;
+    else {
+      const normS = (absS - dz) / Math.max(0.01, 1 - dz);
+      const gamma = (settings.steerLinearity ?? 125) / 100;
+      const sens = (settings.steerSensitivity ?? 100) / 100;
+      shapedSteer = Math.sign(shapedSteer) * THREE.MathUtils.clamp(Math.pow(normS, gamma) * sens, 0, 1.15);
+    }
+  }
+  const steerKitMult = spec?.maxSteerAngleMult ?? 1.0;
+  const maxSteerRad = THREE.MathUtils.lerp(0.36 * steerKitMult, 0.115 * steerKitMult, THREE.MathUtils.clamp(absV / 92, 0, 1));
+  const steerAngle = shapedSteer * maxSteerRad;
+
+  if (!isAir && (absV > 1.0 || Math.abs(vLat) > 1.0)) {
+    const vSafe = Math.max(7.5, Math.hypot(vFwd, vLat));
+    const dirSign = vFwd >= -0.5 ? 1 : -1;
+    const vLeft = -vLat;
+    const isAWD = p.drivetrain === 'AWD';
+
+    // Dedicated Drift Rear Grip Drop on Handbrake or Drift Mode
+    const driftFactor = Math.max(hb, settings.mode === 'drift' && Math.abs(shapedSteer) > 0.35 && car.throttleInput > 0.6 ? 0.55 : 0);
+    const rearStabilityMult = ((isAWD ? 1.22 : 1.12) + 0.08 * speedRatio) * (1 - driftFactor * 0.60);
+    const bodySlip = Math.atan2(vLeft, vSafe);
+    const isCounterSteering = shapedSteer * vLat > 0 || shapedSteer * car.yawRate < -0.05;
+    const effectiveSlipF = isCounterSteering ? bodySlip * 0.20 : bodySlip * 0.58;
+    const alphaF = effectiveSlipF + Math.atan2(car.yawRate * WHEELBASE_F, vSafe) - steerAngle * dirSign;
+    const alphaR = Math.atan2(vLeft - car.yawRate * WHEELBASE_R, vSafe);
+
+    const maxGripF = mu * fzFront;
+    const maxGripR = mu * Math.max(0.30, rearStabilityMult) * fzRear * (isAWD ? 1.14 : 1.0);
+
+    const useAbs = !car.isPlayer || settings.abs;
+    if (fxBrakeFront > maxGripF * 0.93) {
+      if (useAbs) {
+        fxBrakeFront = maxGripF * 0.91;
+        frontLockupAmt = 0.06;
+      } else {
+        frontLockupAmt = THREE.MathUtils.clamp((fxBrakeFront - maxGripF * 0.93) / (maxGripF * 0.45), 0, 1);
+        fxBrakeFront = maxGripF * 0.93;
+      }
+    }
+    const availLatF = Math.sqrt(Math.max(0.35, 1 - Math.pow(fxBrakeFront / (maxGripF + 1), 2)));
+    const fyLeftFront = pacejkaLateral(alphaF, mu * availLatF, fzFront);
+
+    const fxRearCmd = fxEngine - fxBrakeRear - hb * 9500;
+    const tcLevel = !car.isPlayer ? 'med' : settings.tractionControl;
+    const tcLimit = (tcLevel === 'full' ? 0.85 : tcLevel === 'med' ? 0.92 : 0.98) * (isAWD ? 1.12 : 1.0);
+    const rearLongFrac = Math.abs(fxRearCmd) / (maxGripR + 1);
+    let effFxRear = fxRearCmd;
+    if (rearLongFrac > tcLimit) {
+      if (tcLevel !== 'off' && fxRearCmd > 0 && driftFactor < 0.2) {
+        effFxRear = maxGripR * tcLimit;
+        rearSpinExcess = 0.14;
+      } else {
+        rearSpinExcess = THREE.MathUtils.clamp((rearLongFrac - tcLimit) * 1.35 + hb * 0.85, 0, 1);
+        effFxRear = Math.sign(fxRearCmd) * maxGripR * 0.90;
+      }
+    }
+
+    const minLatR = driftFactor > 0.2 ? 0.22 : (tcLevel === 'full' ? 0.90 : 0.78);
+    const availLatR = Math.max(minLatR, Math.sqrt(Math.max(0.22, 1 - Math.pow(effFxRear / (maxGripR * 1.25 + 1), 2)))) * (1 - driftFactor * 0.54);
+    const fyLeftRear = pacejkaLateral(alphaR, mu * Math.max(0.28, rearStabilityMult) * availLatR, fzRear);
+
+    if (vFwd >= 0) {
+      if (fxEngine > 0) fxEngine = Math.max(0, effFxRear);
+      else fxBrakeRear = Math.max(0, -effFxRear);
+    }
+
+    const fyFront = -fyLeftFront;
+    const fyRear = -fyLeftRear;
+
+    // Smooth Forza Horizon drift yaw kick & countersteer stabilizer
+    const driftAssist = settings.driftAssist !== false;
+    const driftKick = driftFactor > 0.2 ? shapedSteer * Math.min(absV, 36) * 62 * driftFactor : 0;
+    const yawTorque = fyLeftFront * WHEELBASE_F - fyLeftRear * WHEELBASE_R + driftKick;
+    const selfAlignTorque = -vLat * ((driftFactor > 0.2 ? 190 : 440) + speedRatio * 180);
+    const counterSteerDamp = isCounterSteering ? (driftAssist ? 1.85 : 1.45) : 1.0;
+    const yawDamp = -car.yawRate * (1050 + absV * 46) * counterSteerDamp;
+    const yawAccel = (yawTorque + selfAlignTorque + yawDamp) / YAW_INERTIA;
+
+    const maxYawRate = driftFactor > 0.2 ? 2.85 : 2.25;
+    car.yawRate = THREE.MathUtils.clamp(car.yawRate + yawAccel * dt, -maxYawRate, maxYawRate);
+    const dYaw = car.yawRate * dt;
+    car.yaw += dYaw;
+
+    const cosD = Math.cos(dYaw);
+    const sinD = Math.sin(dYaw);
+    const rotFwd = vFwd * cosD - vLat * sinD;
+    const rotLat = vLat * cosD + vFwd * sinD;
+    vFwd = rotFwd;
+    vLat = rotLat;
+
+    const aLat = (fyFront + fyRear) / mass;
+    vLat += aLat * dt;
+    const latDamp = driftFactor > 0.2 ? 1.25 : (surf.surfaceType === 'ice' ? 1.15 : 3.2 + speedRatio * 1.5);
+    vLat *= Math.exp(-latDamp * dt);
+
+    // Keep drift angle within exhilarating controllable 58° envelope when driftAssist is on
+    if (driftAssist && absV > 12) {
+      const maxLatForDrift = absV * 1.35;
+      if (Math.abs(vLat) > maxLatForDrift) {
+        vLat = Math.sign(vLat) * THREE.MathUtils.lerp(Math.abs(vLat), maxLatForDrift, Math.min(1, dt * 8));
+      }
+    }
+
+    car.latAccel = aLat;
+    car.slipRatio = THREE.MathUtils.clamp(Math.max(Math.abs(alphaR) * 2.5, rearSpinExcess, frontLockupAmt, hb * 0.9), 0, 1);
+    car.frontLockup = frontLockupAmt;
+    const slipDeg = Math.atan2(Math.abs(vLat), Math.max(4, Math.abs(vFwd))) * (180 / Math.PI);
+    car.driftAngleDeg = slipDeg;
+    car.isDrifting = slipDeg > 8.5 && absV > 8.5;
+  } else if (isAir) {
+    // Mid-air slight yaw damping, preserve horizontal momentum!
+    car.yawRate *= Math.exp(-2.0 * dt);
+    car.yaw += car.yawRate * dt;
+    car.latAccel = 0;
+    car.slipRatio = 0;
+    car.frontLockup = 0;
+    car.isDrifting = false;
+  } else {
+    vLat *= Math.exp(-14 * dt);
+    car.yawRate = steerAngle * vFwd * 0.52;
+    car.yaw += car.yawRate * dt;
+    car.latAccel = 0;
+    car.slipRatio = 0;
+    car.frontLockup = 0;
+    car.driftAngleDeg = 0;
+    car.isDrifting = false;
+  }
+
+  const fxNet = isAir ? -fAeroDrag * 0.35 : (fxEngine - fxBrakeFront - fxBrakeRear - fAeroDrag - rollingRes + fSlope);
+  const aLong = fxNet / mass;
+  const prevFwd = vFwd;
+  vFwd += aLong * dt;
+  if (!isAir && prevFwd > 0 && vFwd < 0 && car.brakeInput > 0.05 && car.throttleInput < 0.05) vFwd = 0;
+  const topCapMS = 118 * gearMult;
+  vFwd = THREE.MathUtils.clamp(vFwd, -22, topCapMS);
+  vLat = THREE.MathUtils.clamp(vLat, -36, 36);
+
+  const newSin = Math.sin(car.yaw);
+  const newCos = Math.cos(car.yaw);
+  car.vel.x = newSin * vFwd + -newCos * vLat;
+  car.vel.z = newCos * vFwd + newSin * vLat;
+
+  car.pos.x += car.vel.x * dt;
+  car.pos.z += car.vel.z * dt;
+
+  // 3D Ballistic Jump & Ground Following Physics
+  const postSurf = queryWorld(car.pos.x, car.pos.z, car.pos.y);
+
+  // Launch upward when driving up a jump ramp!
+  if (!car.airborne && postSurf.isRamp && vFwd > 14) {
+    const slope = postSurf.rampSlope ?? 0.32;
+    car.vel.y = Math.max(car.vel.y, vFwd * slope);
+  }
+
+  if (car.airborne) {
+    car.vel.y -= GAME_CONSTANTS.GRAVITY * dt;
+    car.pos.y += car.vel.y * dt;
+    car.airTime = (car.airTime ?? 0) + dt;
+    if (car.pos.y <= postSurf.surfaceY + 0.05) {
+      car.pos.y = postSurf.surfaceY;
+      car.vel.y = 0;
+      car.airborne = false;
+      if ((car.airTime ?? 0) > 0.35 && car.jumpStartPos) {
+        const distM = Math.hypot(car.pos.x - car.jumpStartPos.x, car.pos.z - car.jumpStartPos.z);
+        if (distM > 10) car.lastJumpDistM = distM;
+      }
+      car.airTime = 0;
+      car.jumpStartPos = undefined;
+    }
+  } else {
+    const stepUp = postSurf.surfaceY - car.pos.y;
+    if (car.vel.y > 4.2 || (stepUp < -0.45 && absV > 24)) {
+      car.airborne = true;
+      car.airTime = dt;
+      car.jumpStartPos = car.pos.clone();
+      car.vel.y = Math.max(car.vel.y, (postSurf.surfaceY - surf.surfaceY) / Math.max(0.004, dt) * 0.45);
+      car.pos.y += car.vel.y * dt;
+    } else {
+      car.pos.y = postSurf.surfaceY;
+      car.vel.y = 0;
+    }
+  }
+
+  // Smooth terrain pitch & roll alignment
+  if (car.airborne) {
+    const flightPitch = -Math.atan2(car.vel.y, Math.max(12, Math.abs(vFwd)));
+    car.roadPitch += (THREE.MathUtils.clamp(flightPitch, -0.42, 0.42) - car.roadPitch) * Math.min(1, dt * 8);
+    car.roadRoll *= Math.exp(-3 * dt);
+  } else {
+    const pitchSlope = postSurf.normalX * newSin + postSurf.normalZ * newCos;
+    const rollSlope = postSurf.normalX * (-newCos) + postSurf.normalZ * newSin;
+    car.roadPitch += (THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(pitchSlope, -0.45, 0.45)), -0.45, 0.45) - car.roadPitch) * Math.min(1, dt * 14);
+    car.roadRoll += (THREE.MathUtils.clamp(-Math.asin(THREE.MathUtils.clamp(rollSlope, -0.35, 0.35)), -0.35, 0.35) - car.roadRoll) * Math.min(1, dt * 14);
+  }
+
+  // Soft boundary / obstacle collision reflection
+  if (postSurf.wallPenetration && postSurf.wallPenetration > 0 && postSurf.wallNormalX !== undefined && postSurf.wallNormalZ !== undefined) {
+    const nx = postSurf.wallNormalX;
+    const nz = postSurf.wallNormalZ;
+    car.pos.x += nx * postSurf.wallPenetration;
+    car.pos.z += nz * postSurf.wallPenetration;
+    const vn = car.vel.x * nx + car.vel.z * nz;
+    if (vn < 0) {
+      car.wallImpact = Math.min(1, Math.abs(vn) / 22);
+      car.vel.x -= 1.25 * vn * nx;
+      car.vel.z -= 1.25 * vn * nz;
+      car.vel.multiplyScalar(0.84);
+      car.yawRate *= 0.35;
+    }
+  }
+
+  car.speed = car.vel.x * newSin + car.vel.z * newCos;
+  car.lateralSpeed = car.vel.x * (-newCos) + car.vel.z * newSin;
+  car.longAccel = THREE.MathUtils.clamp(aLong, -45, 32);
+  car.gLong = car.longAccel / GAME_CONSTANTS.GRAVITY;
+  car.gLat = THREE.MathUtils.clamp(car.latAccel / GAME_CONSTANTS.GRAVITY, -5.0, 5.0);
+  car.raceDistance += Math.abs(car.speed) * dt;
+
+  // Update _tInfo surfaceY for camera/HUD compatibility
+  car._tInfo.surfaceY = postSurf.surfaceY;
+  car._tInfo.onTrack = postSurf.onRoad;
+  car._tInfo.offTrack = !postSurf.onRoad;
+  car._tInfo.isTunnel = postSurf.inTunnel;
+
+  // Update Gearbox & RPM
+  updateGearbox(
+    car,
+    (settings.manualGearbox || settings.shifterMode === 'h_pattern') && car.isPlayer,
+    gearMult,
+    p.maxRpm ?? 9000,
+    dt
+  );
+
+  return postSurf;
+}
+
+export function resetCarInOpenWorld(car: CarState, pos: THREE.Vector3, yaw: number): void {
+  car.pos.copy(pos);
+  car.prevPos.copy(pos);
+  car.vel.set(0, 0, 0);
+  car.speed = 0;
+  car.lateralSpeed = 0;
+  car.yawRate = 0;
+  car.yaw = yaw;
+  car.prevYaw = yaw;
+  car.roadPitch = 0;
+  car.roadRoll = 0;
+  car.airborne = false;
+  car.airTime = 0;
+  car.isDrifting = false;
+  car.driftAngleDeg = 0;
+}
+

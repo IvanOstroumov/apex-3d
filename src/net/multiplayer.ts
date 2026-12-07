@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three';
 import Peer, { type DataConnection } from 'peerjs';
-import type { CarState, GameMode, TimeOfDayType, TireCompoundId, TrackData, WeatherType } from '../core/types';
+import type { CarState, GameMode, SeasonType, TimeOfDayType, TireCompoundId, TrackData, WeatherType } from '../core/types';
 
 const PEER_ID_PREFIX = 'apexgp3d-room-v2-';
 const DRIVER_NAME_KEY = 'apex_gp_3d_driver_name_v1';
@@ -31,13 +31,20 @@ export interface RoomMember {
   ready: boolean;
   pingMs: number;
   lastSeenMs: number;
+  piClass?: string;
+  piScore?: number;
+  customPaintColor?: string;
+  customPaintFinish?: string;
+  plateText?: string;
 }
 
 export interface RoomSettingsPayload {
   trackId: string;
   weather: WeatherType;
   timeOfDay?: TimeOfDayType;
+  season?: SeasonType;
   mode?: GameMode;
+  openWorldConvoy?: boolean;
   reverseTrack: boolean;
   fillWithBots: boolean;
 }
@@ -70,12 +77,16 @@ export interface CarTelemetryPacket {
   y: number;
   z: number;
   vx: number;
+  vy?: number;
   vz: number;
   yaw: number;
+  pitch?: number;
   speed: number;
   steer: number;
   throttle: number;
   brake: number;
+  handbrake?: number;
+  driftAngle?: number;
   gear: number;
   rpm: number;
   drs: boolean;
@@ -92,6 +103,13 @@ export interface CarTelemetryPacket {
   robberArrested?: boolean;
   sirenActive?: boolean;
   infected?: boolean;
+  carId?: string;
+  customPaintColor?: string;
+  customPaintFinish?: string;
+  plateText?: string;
+  piClass?: string;
+  piScore?: number;
+  hornSeq?: number;
 }
 
 export interface GameEventPacket {
@@ -100,6 +118,41 @@ export interface GameEventPacket {
   event: 'infection' | 'arrest' | 'robber_damage' | 'knockout_elim';
   targetPeerId: string;
   hp?: number;
+}
+
+export interface ConvoyWorldSyncPacket {
+  type: 'convoy_world_sync';
+  season: SeasonType;
+  timeOfDay: TimeOfDayType;
+  weather: WeatherType;
+}
+
+export interface ConvoyH2HPacket {
+  type: 'convoy_h2h';
+  fromPeerId: string;
+  fromName: string;
+  targetPeerId: string;
+  destX: number;
+  destZ: number;
+  action: 'invite' | 'accept';
+}
+
+export interface ConvoyDragSyncPacket {
+  type: 'convoy_drag';
+  fromPeerId: string;
+  fromName: string;
+  eventId: 'drag_quarter' | 'drag_half';
+}
+
+export interface ForzathonLivePacket {
+  type: 'convoy_forzathon';
+  active: boolean;
+  title: string;
+  targetScore: number;
+  currentScore: number;
+  remainingSec: number;
+  centerX: number;
+  centerZ: number;
 }
 
 type NetPacket =
@@ -112,6 +165,10 @@ type NetPacket =
   | { type: 'ping_ack'; fromId: string; toId: string; sentAt: number }
   | { type: 'client_ready'; peerId: string; roomCode: string }
   | { type: 'sync_go'; roomCode: string }
+  | ConvoyWorldSyncPacket
+  | ConvoyH2HPacket
+  | ConvoyDragSyncPacket
+  | ForzathonLivePacket
   | GameEventPacket
   | MultiplayerRaceStartPacket
   | CarTelemetryPacket;
@@ -123,10 +180,13 @@ interface RemoteCarSnap {
   targetPos: THREE.Vector3;
   vel: THREE.Vector3;
   targetYaw: number;
+  targetPitch: number;
   speed: number;
   steer: number;
   throttle: number;
   brake: number;
+  handbrake: number;
+  driftAngle: number;
   gear: number;
   rpm: number;
   drs: boolean;
@@ -143,11 +203,19 @@ interface RemoteCarSnap {
   robberArrested?: boolean;
   sirenActive?: boolean;
   infected?: boolean;
+  carId?: string;
+  customPaintColor?: string;
+  customPaintFinish?: string;
+  plateText?: string;
+  piClass?: string;
+  piScore?: number;
+  hornSeq?: number;
 }
 
 export function normalizeRoomCode(raw: string): string {
   const clean = raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!clean) return '';
+  if (clean.startsWith('HORIZON')) return clean.slice(0, 14);
   if (clean.startsWith('APEX') && clean.length > 4) {
     return `APEX-${clean.slice(4, 8)}`;
   }
@@ -168,31 +236,67 @@ export function makeDriverCode(name: string): string {
   return (letters + 'DRV').slice(0, 3);
 }
 
-export function createDriverNametagSprite(driverName: string, accentHex: string): THREE.Sprite {
+const PI_BADGE_COLORS: Record<string, string> = {
+  D: '#38bdf8',
+  C: '#f59e0b',
+  B: '#f97316',
+  A: '#ef4444',
+  S1: '#a855f7',
+  S2: '#3b82f6',
+  X: '#10b981'
+};
+
+export function createDriverNametagSprite(driverName: string, accentHex: string, piClass?: string, piScore?: number): THREE.Sprite {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 64;
+  canvas.width = 320;
+  canvas.height = 72;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.clearRect(0, 0, 256, 64);
-  ctx.fillStyle = 'rgba(7, 11, 18, 0.82)';
+  ctx.clearRect(0, 0, 320, 72);
+  ctx.fillStyle = 'rgba(11, 15, 24, 0.86)';
   ctx.strokeStyle = accentHex;
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.roundRect(14, 10, 228, 44, 12);
+  ctx.roundRect(10, 10, 300, 52, 12);
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = accentHex;
-  ctx.beginPath();
-  ctx.arc(34, 32, 6, 0, Math.PI * 2);
-  ctx.fill();
+  if (piClass && piScore) {
+    const pCol = PI_BADGE_COLORS[piClass] || '#ff1464';
+    ctx.fillStyle = pCol;
+    ctx.beginPath();
+    ctx.roundRect(18, 18, 42, 36, 6);
+    ctx.fill();
+    ctx.font = '900 18px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(piClass, 39, 36);
 
-  ctx.font = '900 20px "Segoe UI", system-ui, sans-serif';
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(driverName.slice(0, 14).toUpperCase(), 134, 33);
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.roundRect(62, 18, 46, 36, 6);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '900 16px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(String(piScore), 85, 36);
+
+    ctx.font = '800 19px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.fillText(driverName.slice(0, 12).toUpperCase(), 118, 37);
+  } else {
+    ctx.fillStyle = accentHex;
+    ctx.beginPath();
+    ctx.arc(34, 36, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.font = '900 21px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(driverName.slice(0, 14).toUpperCase(), 166, 37);
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -203,8 +307,8 @@ export function createDriverNametagSprite(driverName: string, accentHex: string)
     depthWrite: false
   });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(2.3, 0.58, 1);
-  sprite.position.set(0, 1.48, 0);
+  sprite.scale.set(2.85, 0.64, 1);
+  sprite.position.set(0, 1.82, 0);
   sprite.renderOrder = 10;
   return sprite;
 }
@@ -238,6 +342,13 @@ export class MultiplayerRoomManager {
   private localTeamId = 'ferrari';
   private localCompound: TireCompoundId = 'soft';
   private localReady = true;
+  private localPiClass = 'S1';
+  private localPiScore = 880;
+  private localPaintColor = '';
+  private localPaintFinish = 'gloss';
+  private localPlateText = 'HORIZON';
+  private localHornSeq = 0;
+  private lastRemoteHornSeq = new Map<string, number>();
 
   private lastTelemetrySentMs = 0;
   private localSeq = 0;
@@ -255,6 +366,188 @@ export class MultiplayerRoomManager {
   public onGameEvent: ((pkt: GameEventPacket) => void) | null = null;
   public onRaceChat: ((msg: LobbyChatMessage) => void) | null = null;
   public onHostDisconnected: ((promotedToHost: boolean) => void) | null = null;
+  public onConvoyWorldSync: ((pkt: ConvoyWorldSyncPacket) => void) | null = null;
+  public onConvoyH2H: ((pkt: ConvoyH2HPacket) => void) | null = null;
+  public onConvoyDrag: ((pkt: ConvoyDragSyncPacket) => void) | null = null;
+  public onForzathonLive: ((pkt: ForzathonLivePacket) => void) | null = null;
+  public onRemoteHorn: ((peerId: string, name: string) => void) | null = null;
+
+  public setLocalHorizonAppearance(opts: {
+    teamId: string;
+    piClass: string;
+    piScore: number;
+    paintColor?: string;
+    paintFinish?: string;
+    plateText?: string;
+  }): void {
+    this.localTeamId = opts.teamId;
+    this.localPiClass = opts.piClass;
+    this.localPiScore = opts.piScore;
+    if (opts.paintColor !== undefined) this.localPaintColor = opts.paintColor;
+    if (opts.paintFinish !== undefined) this.localPaintFinish = opts.paintFinish;
+    if (opts.plateText !== undefined) this.localPlateText = opts.plateText;
+    const me = this.members.find((m) => m.peerId === this.localPeerId);
+    if (me) {
+      me.teamId = this.localTeamId;
+      me.piClass = this.localPiClass;
+      me.piScore = this.localPiScore;
+      me.customPaintColor = this.localPaintColor;
+      me.customPaintFinish = this.localPaintFinish;
+      me.plateText = this.localPlateText;
+    }
+    this._syncLocalMemberState();
+  }
+
+  public triggerLocalHorn(): void {
+    this.localHornSeq++;
+  }
+
+  public broadcastConvoyWorldSync(season: SeasonType, timeOfDay: TimeOfDayType, weather: WeatherType): void {
+    if (!this.isConnected || !this.isHost) return;
+    this._broadcastPacket({ type: 'convoy_world_sync', season, timeOfDay, weather });
+  }
+
+  public sendHeadToHeadInvite(targetPeerId: string, destX: number, destZ: number, action: 'invite' | 'accept' = 'invite'): void {
+    if (!this.isConnected) return;
+    this._broadcastPacket({
+      type: 'convoy_h2h',
+      fromPeerId: this.localPeerId,
+      fromName: this.driverName,
+      targetPeerId,
+      destX,
+      destZ,
+      action
+    });
+  }
+
+  public broadcastDragSync(eventId: 'drag_quarter' | 'drag_half'): void {
+    if (!this.isConnected) return;
+    this._broadcastPacket({
+      type: 'convoy_drag',
+      fromPeerId: this.localPeerId,
+      fromName: this.driverName,
+      eventId
+    });
+  }
+
+  public broadcastForzathonLive(pkt: Omit<ForzathonLivePacket, 'type'>): void {
+    if (!this.isConnected) return;
+    this._broadcastPacket({ type: 'convoy_forzathon', ...pkt });
+  }
+
+  /**
+   * One-Click Real-Time Open-World Multiplayer ("HORIZON LIFE" Public or Private Convoy)!
+   * Seamlessly joins an existing HORIZON-LIVE room or hosts it automatically if empty.
+   * Works both across the Internet via WebRTC P2P AND instantly across browser tabs via BroadcastChannel!
+   */
+  public joinHorizonLife(
+    teamId: string,
+    season: SeasonType,
+    timeOfDay: TimeOfDayType,
+    weather: WeatherType,
+    customCode?: string
+  ): string {
+    const code = customCode ? normalizeRoomCode(customCode) : 'HORIZONLIVE01';
+    this.leaveRoom();
+    this.localTeamId = teamId;
+    this.roomCode = code;
+    this.isHost = true;
+    this.isConnected = true;
+    this.localReady = true;
+    this.roomSettings = {
+      trackId: 'horizon_valley',
+      weather,
+      timeOfDay,
+      season,
+      mode: 'open_world',
+      openWorldConvoy: true,
+      reverseTrack: false,
+      fillWithBots: false
+    };
+
+    const me: RoomMember = {
+      peerId: this.localPeerId,
+      name: this.driverName,
+      code: makeDriverCode(this.driverName),
+      teamId: this.localTeamId,
+      compound: this.localCompound,
+      isHost: true,
+      ready: true,
+      pingMs: 1,
+      lastSeenMs: performance.now(),
+      piClass: this.localPiClass,
+      piScore: this.localPiScore,
+      customPaintColor: this.localPaintColor,
+      customPaintFinish: this.localPaintFinish,
+      plateText: this.localPlateText
+    };
+    this.members = [me];
+    this.statusText = `Horizon Life (${code}) • Connesso in Open World`;
+    this._openBroadcastChannel(code);
+    // Announce presence on BroadcastChannel so other open tabs immediately sync!
+    this._sendBC({ type: 'join_req', member: me });
+
+    // Try claiming public room host ID via PeerJS; if taken, automatically switch to Guest and connect!
+    try {
+      const hostPeerId = `${PEER_ID_PREFIX}${code}`;
+      const peer = new Peer(hostPeerId, {
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:global.stun.twilio.com:3478' }
+          ]
+        }
+      });
+      this.peer = peer;
+      peer.on('open', () => {
+        this.isHost = true;
+        this.statusText = `Horizon Life (${code}) • Host Open World (${this.members.length}/10)`;
+        this._notifyUI();
+      });
+      peer.on('connection', (conn) => {
+        const isTelemetry = conn.label === 'telemetry';
+        conn.on('open', () => {
+          if (isTelemetry) this.guestTelemetryConns.set(conn.peer, conn);
+          else {
+            this.guestConns.set(conn.peer, conn);
+            this._broadcastLobbyState();
+          }
+        });
+        conn.on('data', (data) => {
+          if (data && typeof data === 'object') this._handlePacket(data as NetPacket, conn);
+        });
+        conn.on('close', () => {
+          if (isTelemetry) this.guestTelemetryConns.delete(conn.peer);
+          else {
+            this.guestConns.delete(conn.peer);
+            this._broadcastLobbyState();
+          }
+        });
+      });
+      peer.on('error', (err: { type?: string }) => {
+        if (err?.type === 'unavailable-id') {
+          // Another player is already hosting this Horizon Life session -> join them seamlessly!
+          try { peer.destroy(); } catch { /* ignore */ }
+          this.peer = null;
+          this.isHost = false;
+          me.isHost = false;
+          this._initGuestPeer(code, me);
+          this.statusText = `Horizon Life (${code}) • Ingresso nel Convoy live...`;
+          this._notifyUI();
+        }
+      });
+    } catch {
+      // BroadcastChannel stays live
+    }
+
+    this._startHeartbeat();
+    this._notifyUI();
+    return code;
+  }
+
+  public getRemoteSnap(peerId: string): RemoteCarSnap | undefined {
+    return this.remoteSnaps.get(peerId);
+  }
 
   constructor() {
     try {
@@ -613,12 +906,16 @@ export class MultiplayerRoomManager {
       y: Number(player.pos.y.toFixed(3)),
       z: Number(player.pos.z.toFixed(3)),
       vx: Number(player.vel.x.toFixed(2)),
+      vy: Number(player.vel.y.toFixed(2)),
       vz: Number(player.vel.z.toFixed(2)),
       yaw: Number(player.yaw.toFixed(4)),
+      pitch: Number(player.roadPitch.toFixed(3)),
       speed: Number(player.speed.toFixed(2)),
       steer: Number(player.steerInput.toFixed(3)),
       throttle: Number(player.throttleInput.toFixed(2)),
       brake: Number(player.brakeInput.toFixed(2)),
+      handbrake: Number((player.handbrakeInput ?? 0).toFixed(2)),
+      driftAngle: Number((player.driftAngleDeg ?? 0).toFixed(1)),
       gear: player.gear,
       rpm: Math.round(player.rpm),
       drs: player.drsActive,
@@ -634,13 +931,20 @@ export class MultiplayerRoomManager {
       robberHealth: player.robberHealth !== undefined ? Math.round(player.robberHealth) : undefined,
       robberArrested: player.robberArrested,
       sirenActive: player.sirenActive,
-      infected: player.infected
+      infected: player.infected,
+      carId: player.team.id,
+      customPaintColor: this.localPaintColor || undefined,
+      customPaintFinish: this.localPaintFinish || undefined,
+      plateText: this.localPlateText || undefined,
+      piClass: this.localPiClass,
+      piScore: this.localPiScore,
+      hornSeq: this.localHornSeq
     };
 
     this._broadcastTelemetryPacket(pkt);
   }
 
-  public stepRemoteCar(car: CarState, track: TrackData, dt: number): void {
+  public stepRemoteCar(car: CarState, track: TrackData | null, dt: number): void {
     if (!car.remotePeerId) return;
     const buf = this.remoteBuffers.get(car.remotePeerId);
     const latest = this.remoteSnaps.get(car.remotePeerId);
@@ -672,6 +976,7 @@ export class MultiplayerRoomManager {
     let ty = latest.targetPos.y;
     let tz = latest.targetPos.z;
     let targetYaw = latest.targetYaw;
+    let targetPitch = latest.targetPitch;
     let targetSpeed = latest.speed;
     let targetSteer = latest.steer;
     let targetRpm = latest.rpm;
@@ -683,12 +988,14 @@ export class MultiplayerRoomManager {
       ty = s0.targetPos.y + (s1.targetPos.y - s0.targetPos.y) * alpha;
       tz = s0.targetPos.z + (s1.targetPos.z - s0.targetPos.z) * alpha;
       car.vel.x = s0.vel.x + (s1.vel.x - s0.vel.x) * alpha;
+      car.vel.y = s0.vel.y + (s1.vel.y - s0.vel.y) * alpha;
       car.vel.z = s0.vel.z + (s1.vel.z - s0.vel.z) * alpha;
 
       let dYawS = s1.targetYaw - s0.targetYaw;
       while (dYawS > Math.PI) dYawS -= Math.PI * 2;
       while (dYawS < -Math.PI) dYawS += Math.PI * 2;
       targetYaw = s0.targetYaw + dYawS * alpha;
+      targetPitch = s0.targetPitch + (s1.targetPitch - s0.targetPitch) * alpha;
       targetSpeed = s0.speed + (s1.speed - s0.speed) * alpha;
       targetSteer = s0.steer + (s1.steer - s0.steer) * alpha;
       targetRpm = s0.rpm + (s1.rpm - s0.rpm) * alpha;
@@ -699,12 +1006,11 @@ export class MultiplayerRoomManager {
       tz = oldest.targetPos.z;
       car.vel.copy(oldest.vel);
       targetYaw = oldest.targetYaw;
+      targetPitch = oldest.targetPitch;
       targetSpeed = oldest.speed;
       targetSteer = oldest.steer;
       targetRpm = oldest.rpm;
     } else {
-      // Buffer underrun: short exponentially-decayed extrapolation using REAL measured wall-clock velocity
-      // (prevents overshooting & backward teleporting when a peer lags!)
       const rawExtSec = Math.max(0, (renderSenderMs - latest.senderTimeMs) * 0.001);
       const extSec = 0.055 * (1 - Math.exp(-rawExtSec / 0.055));
       let evx = latest.vel.x;
@@ -724,11 +1030,11 @@ export class MultiplayerRoomManager {
       car.vel.set(evx, 0, evz);
     }
 
-    // Smooth positional convergence with anti-backward-snap guard (snap only on teleport > 18m)
+    // Smooth positional convergence with anti-backward-snap guard (snap only on teleport > 22m)
     const errX = tx - car.pos.x;
     const errZ = tz - car.pos.z;
     const errSq = errX * errX + errZ * errZ;
-    if (errSq > 324) {
+    if (errSq > 484) {
       car.pos.set(tx, ty, tz);
     } else {
       const blend = 1 - Math.exp(-dt * 16);
@@ -736,8 +1042,6 @@ export class MultiplayerRoomManager {
       const fwdZ = Math.cos(car.yaw);
       const fwdErr = errX * fwdX + errZ * fwdZ;
       if (car.speed > 4 && fwdErr < 0 && fwdErr > -6.0) {
-        // Target is slightly behind due to jitter: absorb smoothly laterally & dampen longitudinal pull
-        // so the car NEVER visually reverses / teleports backwards!
         const latErrX = errX - fwdX * fwdErr;
         const latErrZ = errZ - fwdZ * fwdErr;
         car.pos.x += (latErrX + fwdX * fwdErr * 0.22) * blend;
@@ -749,16 +1053,20 @@ export class MultiplayerRoomManager {
       car.pos.y += (ty - car.pos.y) * blend;
     }
 
-    // Shortest-angle yaw interpolation
+    // Shortest-angle yaw & pitch interpolation
     let dyaw = targetYaw - car.yaw;
     while (dyaw > Math.PI) dyaw -= Math.PI * 2;
     while (dyaw < -Math.PI) dyaw += Math.PI * 2;
     car.yaw += dyaw * (1 - Math.exp(-dt * 16));
+    car.roadPitch += (targetPitch - car.roadPitch) * (1 - Math.exp(-dt * 14));
 
     car.speed = targetSpeed;
     car.steerInput += (targetSteer - car.steerInput) * (1 - Math.exp(-dt * 18));
     car.throttleInput = latest.throttle;
     car.brakeInput = latest.brake;
+    car.handbrakeInput = latest.handbrake;
+    car.driftAngleDeg = latest.driftAngle;
+    car.isDrifting = latest.driftAngle > 8.5 && Math.abs(targetSpeed) > 8.5;
     car.gear = latest.gear;
     car.rpm = targetRpm;
     car.drsActive = latest.drs;
@@ -776,12 +1084,18 @@ export class MultiplayerRoomManager {
     if (latest.sirenActive !== undefined) car.sirenActive = latest.sirenActive;
     if (latest.infected) car.infected = true;
 
-    car._tInfo = track.queryTrack(car.pos, car.splineIndex, car._tInfo);
-    car.splineIndex = car._tInfo.index;
-    car.onTrack = car._tInfo.onTrack;
-    car.onCurb = car._tInfo.onCurb;
-    car.offTrack = car._tInfo.offTrack;
-    car.inTunnel = car._tInfo.isTunnel;
+    if (track) {
+      car._tInfo = track.queryTrack(car.pos, car.splineIndex, car._tInfo);
+      car.splineIndex = car._tInfo.index;
+      car.onTrack = car._tInfo.onTrack;
+      car.onCurb = car._tInfo.onCurb;
+      car.offTrack = car._tInfo.offTrack;
+      car.inTunnel = car._tInfo.isTunnel;
+    } else {
+      car._tInfo.surfaceY = car.pos.y;
+      car.onTrack = true;
+      car.offTrack = false;
+    }
   }
 
   private _openBroadcastChannel(code: string): void {
@@ -1051,6 +1365,41 @@ export class MultiplayerRoomManager {
       return;
     }
 
+    if (pkt.type === 'convoy_world_sync') {
+      if (this.isHost) return;
+      this.roomSettings.season = pkt.season;
+      this.roomSettings.timeOfDay = pkt.timeOfDay;
+      this.roomSettings.weather = pkt.weather;
+      this.onConvoyWorldSync?.(pkt);
+      return;
+    }
+
+    if (pkt.type === 'convoy_h2h') {
+      if (pkt.fromPeerId === this.localPeerId) return;
+      if (this.isHost && sourceConn) {
+        this._broadcastPacket(pkt, sourceConn);
+      }
+      this.onConvoyH2H?.(pkt);
+      return;
+    }
+
+    if (pkt.type === 'convoy_drag') {
+      if (pkt.fromPeerId === this.localPeerId) return;
+      if (this.isHost && sourceConn) {
+        this._broadcastPacket(pkt, sourceConn);
+      }
+      this.onConvoyDrag?.(pkt);
+      return;
+    }
+
+    if (pkt.type === 'convoy_forzathon') {
+      if (this.isHost && sourceConn) {
+        this._broadcastPacket(pkt, sourceConn);
+      }
+      this.onForzathonLive?.(pkt);
+      return;
+    }
+
     if (pkt.type === 'ping_req') {
       if (pkt.fromId === this.localPeerId) return;
       this._broadcastPacket({
@@ -1105,7 +1454,6 @@ export class MultiplayerRoomManager {
 
     if (pkt.type === 'car_telemetry') {
       if (pkt.peerId === this.localPeerId) return;
-      // If we are Host and received telemetry via WebRTC DataConnection, relay to other WebRTC guests
       if (this.isHost && sourceConn) {
         for (const [peerId, telConn] of this.guestTelemetryConns) {
           if (peerId !== sourceConn.peer && telConn.open) {
@@ -1132,9 +1480,14 @@ export class MultiplayerRoomManager {
       if (prevOffset === undefined || Math.abs(measuredOffset - prevOffset) > 1500) {
         this.remoteClockOffsets.set(pkt.peerId, measuredOffset);
       } else {
-        // Gentle low-pass clock sync (bias slightly toward minimum RTT so delayed packets never pull clock backwards)
         const rate = measuredOffset < prevOffset ? 0.10 : 0.012;
         this.remoteClockOffsets.set(pkt.peerId, prevOffset + (measuredOffset - prevOffset) * rate);
+      }
+
+      if (pkt.hornSeq && pkt.hornSeq > (this.lastRemoteHornSeq.get(pkt.peerId) ?? 0)) {
+        this.lastRemoteHornSeq.set(pkt.peerId, pkt.hornSeq);
+        const mem = this.members.find((m) => m.peerId === pkt.peerId);
+        this.onRemoteHorn?.(pkt.peerId, mem?.name || 'CONVOY');
       }
 
       const snap: RemoteCarSnap = {
@@ -1142,12 +1495,15 @@ export class MultiplayerRoomManager {
         senderTimeMs,
         receivedAtMs: nowMs,
         targetPos: new THREE.Vector3(pkt.x, pkt.y, pkt.z),
-        vel: new THREE.Vector3(pkt.vx, 0, pkt.vz),
+        vel: new THREE.Vector3(pkt.vx, pkt.vy ?? 0, pkt.vz),
         targetYaw: pkt.yaw,
+        targetPitch: pkt.pitch ?? 0,
         speed: pkt.speed,
         steer: pkt.steer,
         throttle: pkt.throttle,
         brake: pkt.brake,
+        handbrake: pkt.handbrake ?? 0,
+        driftAngle: pkt.driftAngle ?? 0,
         gear: pkt.gear,
         rpm: pkt.rpm,
         drs: pkt.drs,
@@ -1163,7 +1519,14 @@ export class MultiplayerRoomManager {
         robberHealth: pkt.robberHealth,
         robberArrested: pkt.robberArrested,
         sirenActive: pkt.sirenActive,
-        infected: pkt.infected
+        infected: pkt.infected,
+        carId: pkt.carId,
+        customPaintColor: pkt.customPaintColor,
+        customPaintFinish: pkt.customPaintFinish,
+        plateText: pkt.plateText,
+        piClass: pkt.piClass,
+        piScore: pkt.piScore,
+        hornSeq: pkt.hornSeq
       };
       this.remoteSnaps.set(pkt.peerId, snap);
       let buf = this.remoteBuffers.get(pkt.peerId);

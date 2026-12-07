@@ -15,14 +15,18 @@ const io = new NodeIO()
     'meshopt.decoder': MeshoptDecoder,
   });
 
-const ids = [
+const allIds = [
   'audi_r8', 'porsche_911_gt3', 'ferrari_488', 'lambo_huracan',
   'nissan_gtr', 'bmw_m4', 'mclaren_720s', 'amg_gt',
-  'corvette_c8', 'mustang_gt500', 'bugatti_chiron', 'koenigsegg_jesko'
+  'corvette_c8', 'mustang_gt500', 'bugatti_chiron', 'koenigsegg_jesko',
+  'mazda_rx7', 'subaru_wrx', 'ferrari_f40', 'skyline_r34', 'ford_raptor'
 ];
+const only = process.env.ONLY_CARS ? new Set(process.env.ONLY_CARS.split(',')) : null;
+const ids = only ? allIds.filter((id) => only.has(id)) : allIds;
 
 for (const id of ids) {
   const rawPath = path.join(MODELS_DIR, `${id}_raw.glb`);
+  if (!fs.existsSync(rawPath)) continue;
   const outLod0 = path.join(MODELS_DIR, `${id}.glb`);
   const outLod1 = path.join(MODELS_DIR, `${id}_lod1.glb`);
 
