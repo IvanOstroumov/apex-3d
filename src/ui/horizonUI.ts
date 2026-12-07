@@ -35,6 +35,7 @@ import {
 import type { MultiplayerRoomManager } from '../net/multiplayer';
 import type { HorizonWorldNetwork, WorldEventDef } from '../world/roadNetwork';
 import type { ShowroomCamPreset } from '../render/showroom';
+import { getCarThumbUrl, seasonIcon, uiIcon } from './icons';
 
 export type HorizonTabId =
   | 'home'
@@ -200,22 +201,17 @@ export class HorizonUIController {
     setText('fh4-hdr-driver', this.mp.driverName.toUpperCase());
     setText('fh4-hdr-lvl', `${p.prestige > 0 ? `★${p.prestige} ` : ''}LV ${p.level}`);
     setText('fh4-hdr-cr', `${p.credits.toLocaleString()} CR`);
-    setText('fh4-hdr-sp', `${p.skillPoints} SP`);
-    setText('fh4-hdr-ws', `${p.wheelspins + p.superWheelspins}`);
-    setText('fh4-hdr-season', SEASON_LABELS[season]);
+
+    const seasonEl = document.getElementById('fh4-hdr-season');
+    if (seasonEl) {
+      seasonEl.innerHTML = `${seasonIcon(season, 13)}<span>${SEASON_LABELS[season]}</span>`;
+    }
 
     const xpFill = document.getElementById('fh4-hdr-xp-fill');
     if (xpFill) {
       const req = xpRequiredForLevel(p.level);
       const pct = Math.min(100, (p.xp / Math.max(1, req)) * 100);
       xpFill.style.width = `${pct.toFixed(1)}%`;
-    }
-
-    const navWsBadge = document.getElementById('fh4-nav-ws-badge');
-    if (navWsBadge) {
-      const total = p.wheelspins + p.superWheelspins;
-      navWsBadge.textContent = String(total);
-      navWsBadge.classList.toggle('hidden', total <= 0);
     }
   }
 
@@ -240,63 +236,57 @@ export class HorizonUIController {
     const team = this.getSelectedTeam();
     const spec = computeEffectiveCarSpec(team, this.career.getUpgrades(team.id));
     const p = this.career.profile;
-    const bonusCr = computeDifficultyCreditBonus(this.settings).totalPct;
-    const season = this.settings.season || 'autumn';
+    const wsBadge = p.superWheelspins > 0 && p.wheelspins > 0
+      ? `${p.superWheelspins}+${p.wheelspins}`
+      : p.superWheelspins > 0
+        ? `${p.superWheelspins}S`
+        : p.wheelspins > 0
+          ? `${p.wheelspins}`
+          : '';
 
     this.contentHost.innerHTML = `
       <div class="fh4-home-layout">
         <div class="fh4-home-car-badge">
-          <div class="fh4-kicker">AUTO ATTIVA · ${SEASON_LABELS[season]} · BONUS DIFFICOLTÀ +${bonusCr}% CR</div>
           <div class="fh4-home-car-row">
             <h1>${team.name}</h1>
             ${this._piBadgeHtml(spec.piClass, spec.pi)}
           </div>
           <div class="fh4-home-specs-inline">
             <span>${spec.powerHP} CV</span>
-            <span>${spec.mass} KG</span>
             <span>${spec.drivetrain}</span>
-            <span>0-100: ${spec.zeroToHundredSec}s</span>
-            <span>${p.ownedCarIds.length}/${TEAMS.length} AUTO</span>
+            <span>${spec.mass} KG</span>
           </div>
         </div>
 
-        <div class="fh4-bento-grid">
-          <button class="fh4-tile fh4-tile-hero" id="home-drive-ow">
-            <div class="fh4-tile-kicker">OPEN WORLD 3.2 × 3.2 KM</div>
-            <div class="fh4-tile-title">GUIDA IN HORIZON VALLEY</div>
-            <div class="fh4-tile-desc">6 Biomi, 4 Stagioni, Lago Ghiacciato, Drag Strip, Drift Park, Scalata 12 Tornanti, 25 Cartelli e 5 Tesori</div>
-            <div class="fh4-tile-cta">ENTRA NEL MONDO →</div>
+        <div class="fh4-bento-minimal">
+          <button class="fh4-mtile fh4-mtile-play" id="home-drive-ow">
+            <div class="fh4-mtile-ico">${uiIcon('play', 26)}</div>
+            <div class="fh4-mtile-label">PLAY</div>
           </button>
 
-          <button class="fh4-tile fh4-tile-cyan" id="home-drive-online">
-            <div class="fh4-tile-kicker">MULTIPLAYER REAL-TIME</div>
-            <div class="fh4-tile-title">HORIZON LIFE CONVOY</div>
-            <div class="fh4-tile-desc">Guida in Open World in tempo reale con fino a 10 giocatori, sfide Testa a Testa e Drag sincronizzati</div>
-            <div class="fh4-tile-cta">CONNETTI ONLINE (${this.mp.isConnected ? this.mp.members.length + ' LIVE' : '1-CLICK'}) →</div>
+          <button class="fh4-mtile fh4-mtile-online" id="home-drive-online">
+            <div class="fh4-mtile-ico">${uiIcon('online', 24)}</div>
+            <div class="fh4-mtile-label">ONLINE${this.mp.isConnected ? ` <span class="fh4-mtile-pill">${this.mp.members.length}</span>` : ''}</div>
           </button>
 
-          <button class="fh4-tile fh4-tile-gold" id="home-open-ws">
-            <div class="fh4-tile-kicker">FORTUNE PRIZES</div>
-            <div class="fh4-tile-title">WHEELSPIN (${p.wheelspins + p.superWheelspins})</div>
-            <div class="fh4-tile-desc">${p.superWheelspins} Super Wheelspin · ${p.wheelspins} Wheelspin disponibili</div>
+          <button class="fh4-mtile fh4-mtile-gold" id="home-open-ws">
+            <div class="fh4-mtile-ico">${uiIcon('wheelspin', 24)}</div>
+            <div class="fh4-mtile-label">WHEELSPIN${wsBadge ? ` <span class="fh4-mtile-pill">${wsBadge}</span>` : ''}</div>
           </button>
 
-          <button class="fh4-tile" id="home-open-garage">
-            <div class="fh4-tile-kicker">COLLEZIONE & NEGOZIO</div>
-            <div class="fh4-tile-title">GARAGE & AUTOSHOW</div>
-            <div class="fh4-tile-desc">28 veicoli 3D inclusi RX-7, R34, F40, WRX, Raptor F-150 e Formula 1</div>
+          <button class="fh4-mtile" id="home-open-events">
+            <div class="fh4-mtile-ico">${uiIcon('events', 22)}</div>
+            <div class="fh4-mtile-label">EVENTI E CIRCUITI</div>
           </button>
 
-          <button class="fh4-tile" id="home-open-events">
-            <div class="fh4-tile-kicker">DRIFT · DRAG · SCALATA · GP</div>
-            <div class="fh4-tile-title">EVENTI & CIRCUITI</div>
-            <div class="fh4-tile-desc">Avvia subito Drag Strip, Scalata Alpina, Dirt Rally o Circuiti GP</div>
+          <button class="fh4-mtile" id="home-open-garage">
+            <div class="fh4-mtile-ico">${uiIcon('garage', 22)}</div>
+            <div class="fh4-mtile-label">GARAGE</div>
           </button>
 
-          <button class="fh4-tile" id="home-open-upgrade">
-            <div class="fh4-tile-kicker">OFFICINA HORIZON</div>
-            <div class="fh4-tile-title">UPGRADE & ESTETICA</div>
-            <div class="fh4-tile-desc">Potenzia PI D→X, Twin-Turbo, AWD Swap, Vernice Camaleonte, Targa 3D</div>
+          <button class="fh4-mtile" id="home-open-upgrade">
+            <div class="fh4-mtile-ico">${uiIcon('upgrade', 22)}</div>
+            <div class="fh4-mtile-label">UPGRADE</div>
           </button>
         </div>
       </div>
@@ -459,17 +449,21 @@ export class HorizonUIController {
             ${this._piBadgeHtml(sp.piClass, sp.pi)}
             <span class="fh4-car-status">${owned ? (favSet.has(t.id) ? '★' : 'IN GARAGE') : (m.priceCR.toLocaleString() + ' CR')}</span>
           </div>
-          <div class="fh4-car-swatch" style="background:${t.primaryColor}"></div>
+          <div class="fh4-car-thumb-box" style="--car-accent:${t.primaryColor}">
+            <img class="fh4-car-thumb-img" src="${getCarThumbUrl(t.id)}" alt="${t.shortName}" loading="lazy"
+              onerror="this.style.display='none'; this.nextElementSibling.style.display='block';" />
+            <div class="fh4-car-swatch" style="display:none;background:${t.primaryColor}"></div>
+          </div>
           <div class="fh4-car-tile-name">${t.shortName}</div>
-          <div class="fh4-car-tile-sub">${isF1Car ? 'FORMULA 1' : sp.drivetrain} · ${sp.powerHP} CV</div>
+          <div class="fh4-car-tile-sub">${isF1Car ? 'F1' : sp.drivetrain} · ${sp.powerHP} CV</div>
         </button>
       `;
     }).join('');
 
     this.contentHost.innerHTML = `
       <div class="fh4-garage-layout">
-        <div class="fh4-car-inspector">
-          <div class="fh4-kicker">${mode === 'garage' ? 'IL TUO GARAGE' : 'CONCESSIONARIO AUTOSHOW'} · ${meta.rarity.toUpperCase()}</div>
+        <div class="fh4-car-inspector fh4-car-inspector-right">
+          <div class="fh4-kicker">${mode === 'garage' ? 'GARAGE' : 'AUTOSHOW'} · ${meta.rarity.toUpperCase()}</div>
           <div class="fh4-home-car-row">
             <h2>${activeTeam.name}</h2>
             ${this._piBadgeHtml(spec.piClass, spec.pi)}
@@ -479,7 +473,6 @@ export class HorizonUIController {
             <span>${spec.mass} KG</span>
             <span>${spec.drivetrain}</span>
             <span>${spec.topSpeedKmh} KM/H</span>
-            <span>0-100: ${spec.zeroToHundredSec}s</span>
           </div>
           <div class="fh4-stats-block">
             ${statBar('VELOCITÀ', spec.stats10.speed)}
@@ -491,18 +484,18 @@ export class HorizonUIController {
           </div>
           <div class="fh4-inspector-actions">
             ${isOwned ? `
-              <button class="fh4-btn-primary" id="car-act-drive">GUIDA IN OPEN WORLD</button>
-              <button class="fh4-btn-secondary" id="car-act-upgrade">UPGRADE & VERNICE</button>
-              <button class="fh4-btn-ghost" id="car-act-fav">${isFav ? 'RIMUOVI ★' : 'PREFERITA ★'}</button>
+              <button class="fh4-btn-primary" id="car-act-drive">${uiIcon('play', 14)} GUIDA</button>
+              <button class="fh4-btn-secondary" id="car-act-upgrade">${uiIcon('upgrade', 14)} UPGRADE</button>
+              <button class="fh4-btn-ghost" id="car-act-fav">${isFav ? '★' : '☆'}</button>
             ` : isBarnOnly ? `
-              <div class="fh4-unlock-hint">TESORO ABBANDONATO: Scoprilo gratis in Horizon Valley oppure restauralo subito!</div>
+              <div class="fh4-unlock-hint">Tesoro nascosto in Horizon Valley o restauro diretto:</div>
               <button class="fh4-btn-gold" id="car-act-buy" ${this.career.profile.credits < meta.priceCR ? 'disabled' : ''}>RESTAURA (${meta.priceCR.toLocaleString()} CR)</button>
             ` : isWheelOnly ? `
-              <div class="fh4-unlock-hint">PREMIO SPECIALE WHEELSPIN — Oppure acquistala direttamente:</div>
+              <div class="fh4-unlock-hint">Esclusiva Wheelspin o acquisto diretto:</div>
               <button class="fh4-btn-gold" id="car-act-buy" ${this.career.profile.credits < meta.priceCR ? 'disabled' : ''}>ACQUISTA (${meta.priceCR.toLocaleString()} CR)</button>
             ` : `
               <button class="fh4-btn-gold" id="car-act-buy" ${this.career.profile.credits < meta.priceCR ? 'disabled' : ''}>
-                ACQUISTA AUTO (${meta.priceCR.toLocaleString()} CR)
+                ACQUISTA (${meta.priceCR.toLocaleString()} CR)
               </button>
             `}
           </div>
@@ -1302,11 +1295,11 @@ export class HorizonUIController {
       <div class="fh4-settings-layout">
         <aside class="fh4-settings-rail">
           <div class="fh4-kicker">IMPOSTAZIONI</div>
-          <button class="fh4-rail-btn ${this.settingsCat === 'graphics' ? 'active' : ''}" data-scat="graphics">Grafica & FPS</button>
-          <button class="fh4-rail-btn ${this.settingsCat === 'difficulty' ? 'active' : ''}" data-scat="difficulty">Difficoltà & Bonus CR</button>
-          <button class="fh4-rail-btn ${this.settingsCat === 'audio' ? 'active' : ''}" data-scat="audio">Audio & Radio</button>
-          <button class="fh4-rail-btn ${this.settingsCat === 'controls' ? 'active' : ''}" data-scat="controls">Comandi & Volante</button>
-          <button class="fh4-rail-btn ${this.settingsCat === 'career' ? 'active' : ''}" data-scat="career">HUD & Carriera</button>
+          <button class="fh4-rail-btn ${this.settingsCat === 'graphics' ? 'active' : ''}" data-scat="graphics">${uiIcon('graphics', 16)}<span>Grafica & FPS</span></button>
+          <button class="fh4-rail-btn ${this.settingsCat === 'difficulty' ? 'active' : ''}" data-scat="difficulty">${uiIcon('difficulty', 16)}<span>Difficoltà & CR</span></button>
+          <button class="fh4-rail-btn ${this.settingsCat === 'audio' ? 'active' : ''}" data-scat="audio">${uiIcon('audio', 16)}<span>Audio & Radio</span></button>
+          <button class="fh4-rail-btn ${this.settingsCat === 'controls' ? 'active' : ''}" data-scat="controls">${uiIcon('controls', 16)}<span>Comandi & Volante</span></button>
+          <button class="fh4-rail-btn ${this.settingsCat === 'career' ? 'active' : ''}" data-scat="career">${uiIcon('hud', 16)}<span>HUD & Carriera</span></button>
         </aside>
         <div class="fh4-settings-body">${rightHtml}</div>
       </div>

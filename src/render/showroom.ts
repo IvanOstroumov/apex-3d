@@ -17,8 +17,8 @@ import { fh6Assets } from './assetRegistry';
 export type ShowroomCamPreset = 'home' | 'garage' | 'paint' | 'wheels' | 'upgrade' | 'forzavista';
 
 const CAM_PRESETS: Record<ShowroomCamPreset, { angle: number; pitch: number; dist: number; lookY: number; lookX: number; fov: number }> = {
-  home:       { angle: 0.64, pitch: 0.16, dist: 6.35, lookY: 0.18, lookX: 0.25, fov: 44 },
-  garage:     { angle: 0.56, pitch: 0.19, dist: 6.0, lookY: 0.34, lookX: 0.00, fov: 44 },
+  home:       { angle: 0.62, pitch: 0.16, dist: 6.05, lookY: 0.28, lookX: 0.05, fov: 44 },
+  garage:     { angle: 0.52, pitch: 0.18, dist: 5.95, lookY: 0.32, lookX: 0.78, fov: 44 },
   paint:      { angle: 0.92, pitch: 0.24, dist: 5.2, lookY: 0.52, lookX: 0.15, fov: 42 },
   wheels:     { angle: 1.38, pitch: 0.08, dist: 3.9, lookY: 0.36, lookX: 0.45, fov: 38 },
   upgrade:    { angle: -0.78, pitch: 0.22, dist: 5.1, lookY: 0.52, lookX: -0.18, fov: 42 },

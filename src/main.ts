@@ -419,6 +419,12 @@ async function boot() {
     camPosSmooth.set(spawnPos.x, spawnPos.y + 3.2, spawnPos.z - 8.2);
     camLookSmooth.set(spawnPos.x, spawnPos.y + 1.0, spawnPos.z + 10);
 
+    // Non-blocking async shader pre-compilation warm-up (eliminates mid-drive compile stutters!)
+    const anyRenderer = renderer as THREE.WebGLRenderer & { compileAsync?: (s: THREE.Scene, c: THREE.Camera) => Promise<void> };
+    if (typeof anyRenderer.compileAsync === 'function') {
+      anyRenderer.compileAsync(scene, camera).catch(() => { /* ignore */ });
+    }
+
     hud.show(true, settings.hudPreset || 'horizon');
 
     // Immediately launch specific event if selected from Events tab
@@ -758,6 +764,10 @@ async function boot() {
   });
   document.getElementById('fh4-fin-menu')?.addEventListener('click', () => returnToMenu());
 
+  // Zero-allocation scratch vectors for 60-144Hz camera loop (eliminates GC spikes!)
+  const camDesiredPosScratch = new THREE.Vector3();
+  const camDesiredLookScratch = new THREE.Vector3();
+
   // Smooth Chase / Hood / Bumper / Cockpit Camera updater
   const updateDrivingCamera = (car: CarState, dt: number) => {
     const camId = CAM_MODES[activeCamIdx];
@@ -765,38 +775,35 @@ async function boot() {
     const cosY = Math.cos(car.yaw);
     const speedNorm = THREE.MathUtils.clamp(Math.abs(car.speed) / 92, 0, 1);
 
-    let desiredPos: THREE.Vector3;
-    let desiredLook: THREE.Vector3;
     let targetFov = 62 + speedNorm * 14;
 
     if (camId === 'chase_far') {
-      const dist = 7.4 + speedNorm * 1.1;
-      const height = 2.45 + (car.airborne ? 0.6 : 0);
-      desiredPos = new THREE.Vector3(car.pos.x - sinY * dist, car.pos.y + height, car.pos.z - cosY * dist);
-      desiredLook = new THREE.Vector3(car.pos.x + sinY * 10, car.pos.y + 1.05, car.pos.z + cosY * 10);
+      const dist = 7.2 + speedNorm * 1.1;
+      const height = 2.4 + (car.airborne ? 0.6 : 0);
+      camDesiredPosScratch.set(car.pos.x - sinY * dist, car.pos.y + height, car.pos.z - cosY * dist);
+      camDesiredLookScratch.set(car.pos.x + sinY * 10, car.pos.y + 1.02, car.pos.z + cosY * 10);
     } else if (camId === 'chase_close') {
-      const dist = 5.4 + speedNorm * 0.7;
-      desiredPos = new THREE.Vector3(car.pos.x - sinY * dist, car.pos.y + 1.85, car.pos.z - cosY * dist);
-      desiredLook = new THREE.Vector3(car.pos.x + sinY * 12, car.pos.y + 0.9, car.pos.z + cosY * 12);
+      const dist = 5.3 + speedNorm * 0.7;
+      camDesiredPosScratch.set(car.pos.x - sinY * dist, car.pos.y + 1.82, car.pos.z - cosY * dist);
+      camDesiredLookScratch.set(car.pos.x + sinY * 12, car.pos.y + 0.9, car.pos.z + cosY * 12);
     } else if (camId === 'hood') {
-      desiredPos = new THREE.Vector3(car.pos.x + sinY * 0.55, car.pos.y + 1.25, car.pos.z + cosY * 0.55);
-      desiredLook = new THREE.Vector3(car.pos.x + sinY * 22, car.pos.y + 0.85, car.pos.z + cosY * 22);
+      camDesiredPosScratch.set(car.pos.x + sinY * 0.55, car.pos.y + 1.25, car.pos.z + cosY * 0.55);
+      camDesiredLookScratch.set(car.pos.x + sinY * 22, car.pos.y + 0.85, car.pos.z + cosY * 22);
       targetFov = 68 + speedNorm * 12;
     } else if (camId === 'bumper') {
-      desiredPos = new THREE.Vector3(car.pos.x + sinY * 2.15, car.pos.y + 0.58, car.pos.z + cosY * 2.15);
-      desiredLook = new THREE.Vector3(car.pos.x + sinY * 26, car.pos.y + 0.55, car.pos.z + cosY * 26);
+      camDesiredPosScratch.set(car.pos.x + sinY * 2.15, car.pos.y + 0.58, car.pos.z + cosY * 2.15);
+      camDesiredLookScratch.set(car.pos.x + sinY * 26, car.pos.y + 0.55, car.pos.z + cosY * 26);
       targetFov = 74 + speedNorm * 12;
     } else {
-      // Cockpit
-      desiredPos = new THREE.Vector3(car.pos.x - sinY * 0.15, car.pos.y + 1.08, car.pos.z - cosY * 0.15);
-      desiredLook = new THREE.Vector3(car.pos.x + sinY * 24, car.pos.y + 0.92, car.pos.z + cosY * 24);
+      camDesiredPosScratch.set(car.pos.x - sinY * 0.15, car.pos.y + 1.08, car.pos.z - cosY * 0.15);
+      camDesiredLookScratch.set(car.pos.x + sinY * 24, car.pos.y + 0.92, car.pos.z + cosY * 24);
       targetFov = 64 + speedNorm * 10;
     }
 
     const stiffness = camId === 'chase_far' || camId === 'chase_close' ? 11.5 : 36.0;
     const alpha = 1 - Math.exp(-dt * stiffness);
-    camPosSmooth.lerp(desiredPos, alpha);
-    camLookSmooth.lerp(desiredLook, 1 - Math.exp(-dt * 16));
+    camPosSmooth.lerp(camDesiredPosScratch, alpha);
+    camLookSmooth.lerp(camDesiredLookScratch, 1 - Math.exp(-dt * 16));
 
     // Prevent camera from dipping below terrain in Open World!
     if (appState === 'open_world') {
@@ -812,7 +819,7 @@ async function boot() {
     }
   };
 
-  // Sync dynamic remote Open-World Convoy cars
+  // Sync dynamic remote Open-World Convoy cars with 55m Client Detail Budget & Soft Spring-Damper Collision!
   const syncOpenWorldRemotePeers = (dt: number, nowMs: number) => {
     if (!mp.isConnected || !playerCar) return;
 
@@ -860,7 +867,30 @@ async function boot() {
       }
 
       mp.stepRemoteCar(entry.state, null, dt);
-      updateCarVisuals(entry.visual, entry.state, dt, nowMs);
+
+      // Spatial Interest & Client Budget: cull beyond 600m, disable costly exhaust flames beyond 55m!
+      const dx = playerCar.pos.x - entry.state.pos.x;
+      const dz = playerCar.pos.z - entry.state.pos.z;
+      const distSq = dx * dx + dz * dz;
+      entry.visual.root.visible = distSq <= 600 * 600;
+      if (entry.visual.root.visible) {
+        updateCarVisuals(entry.visual, entry.state, dt, nowMs);
+        if (distSq > 55 * 55) {
+          entry.visual.exhaustCone.visible = false;
+        }
+      }
+
+      // Soft Spring-Damper Vehicle Separation (prevents harsh high-speed rubber-banding on side-by-side contact!)
+      if (distSq < 2.95 * 2.95 && distSq > 0.01 && Math.abs(playerCar.pos.y - entry.state.pos.y) < 2.0) {
+        const dist = Math.sqrt(distSq);
+        const pen = 2.95 - dist;
+        const nx = dx / dist;
+        const nz = dz / dist;
+        playerCar.pos.x += nx * pen * 0.45;
+        playerCar.pos.z += nz * pen * 0.45;
+        playerCar.vel.x += nx * pen * 6.5;
+        playerCar.vel.z += nz * pen * 6.5;
+      }
     }
 
     // Remove peers who left
@@ -915,7 +945,7 @@ async function boot() {
     lastFrameTriangles = renderer.info.render.triangles;
   };
 
-  // Expose lightweight debug & benchmark verification hook on window
+  // Expose lightweight debug, benchmark & studio thumbnail capture hook on window
   (window as unknown as Record<string, unknown>).__apexDebug = {
     getState: () => ({
       appState,
@@ -929,6 +959,7 @@ async function boot() {
       level: career.profile.level,
       ownedCars: career.profile.ownedCarIds.length,
       totalCars: TEAMS.length,
+      allCarIds: TEAMS.map((t) => t.id),
       playerPos: playerCar ? { x: Number(playerCar.pos.x.toFixed(1)), y: Number(playerCar.pos.y.toFixed(1)), z: Number(playerCar.pos.z.toFixed(1)) } : null,
       speedKmh: playerCar ? Math.round(Math.abs(playerCar.speed) * 3.6) : 0,
       onlineCount: mp.isConnected ? mp.members.length : 0
@@ -970,6 +1001,39 @@ async function boot() {
         else { hud.hide(); photoMode.enter(camera, playerCar.pos, playerCar.yaw, settings.timeOfDay || 'day'); }
       }
     },
+    setThumbStudio: (carId: string, bgHex = '#000000') => {
+      thumbStudioLock = true;
+      const team = TEAMS.find((t) => t.id === carId) || TEAMS[0];
+      horizonUI.hide();
+      hud.hide();
+      appState = 'menu';
+      settings.quality = 'medium';
+      applyRendererQuality();
+      showroom.setVisible(true, getHorizonEnv(), 'autumn');
+      refreshShowroomCar(team);
+      // Hide stage scenery & turntable cylinder/ring so ONLY the 3D vehicle + studio lights render!
+      showroom.group.children.forEach((ch) => {
+        if ((ch as THREE.Light).isLight) {
+          ch.visible = true;
+        } else if (ch.type === 'Group' && ch.position.lengthSq() < 0.01) {
+          ch.visible = true;
+          ch.rotation.set(0, 0, 0);
+          ch.children.forEach((sub) => {
+            sub.visible = sub.type === 'Group';
+          });
+        } else {
+          ch.visible = false;
+        }
+      });
+      scene.background = new THREE.Color(bgHex);
+      scene.fog = null;
+      const isF1 = !team.vehicleModelId || team.vehicleModelId === 'f1_gp';
+      camera.fov = 30;
+      camera.position.set(isF1 ? 4.9 : 4.2, isF1 ? 1.55 : 1.48, isF1 ? 4.9 : 4.15);
+      camera.lookAt(0, isF1 ? 0.36 : 0.56, 0);
+      camera.updateProjectionMatrix();
+      renderer.render(scene, camera);
+    },
     returnToMenu,
     driveForwardTest: (on: boolean) => {
       if (on) input.keys.add('KeyW');
@@ -983,6 +1047,7 @@ async function boot() {
 
   // ==================== MAIN 60–144Hz RENDER & 240Hz PHYSICS LOOP ====================
   let lastFrameMs = performance.now();
+  let thumbStudioLock = false;
 
   const tick = (nowMs: number) => {
     requestAnimationFrame(tick);
@@ -993,6 +1058,8 @@ async function boot() {
 
     frameMsSmooth += (rawDt * 1000 - frameMsSmooth) * 0.12;
     fpsSmooth = frameMsSmooth > 0.1 ? 1000 / frameMsSmooth : 60;
+
+    if (thumbStudioLock) return;
 
     if (appState === 'menu') {
       showroom.update(dt, nowMs);

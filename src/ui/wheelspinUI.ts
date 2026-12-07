@@ -6,28 +6,36 @@
 import type { RarityTier, WheelspinReward } from '../core/types';
 import { CareerManager } from '../core/progression';
 import type { SoundEngine } from '../audio/soundEngine';
+import { renderWheelspinPrizeArt, type WheelspinVisualItem } from './icons';
 
-const RARITY_STYLES: Record<RarityTier, { label: string; bg: string; border: string; text: string }> = {
-  common: { label: 'COMUNE', bg: 'linear-gradient(135deg,#2a3140,#1c212c)', border: '#64748b', text: '#cbd5e1' },
-  rare: { label: 'RARO', bg: 'linear-gradient(135deg,#0f3c68,#0a2240)', border: '#38bdf8', text: '#7dd3fc' },
-  epic: { label: 'EPICO', bg: 'linear-gradient(135deg,#4c1d95,#271052)', border: '#c084fc', text: '#e9d5ff' },
-  legendary: { label: 'LEGGENDARIO', bg: 'linear-gradient(135deg,#854d0e,#422006)', border: '#fbbf24', text: '#fde68a' },
-  forza_edition: { label: 'HORIZON EDITION', bg: 'linear-gradient(135deg,#9d174d,#4c0519)', border: '#ff1464', text: '#fbcfe8' }
+const RARITY_STYLES: Record<RarityTier, { label: string; bg: string; glow: string; border: string; text: string }> = {
+  common: { label: 'COMUNE', bg: 'radial-gradient(circle at 50% 42%, #334155 0%, #151b26 78%)', glow: 'rgba(148,163,184,0.28)', border: '#64748b', text: '#cbd5e1' },
+  rare: { label: 'RARO', bg: 'radial-gradient(circle at 50% 42%, #0e4a7a 0%, #0b192c 78%)', glow: 'rgba(56,189,248,0.34)', border: '#38bdf8', text: '#7dd3fc' },
+  epic: { label: 'EPICO', bg: 'radial-gradient(circle at 50% 42%, #5b21b6 0%, #1a0d36 78%)', glow: 'rgba(192,132,252,0.38)', border: '#c084fc', text: '#e9d5ff' },
+  legendary: { label: 'LEGGENDARIO', bg: 'radial-gradient(circle at 50% 42%, #9a5b0c 0%, #261405 78%)', glow: 'rgba(251,191,36,0.45)', border: '#fbbf24', text: '#fde68a' },
+  forza_edition: { label: 'HORIZON EDITION', bg: 'radial-gradient(circle at 50% 42%, #be185d 0%, #2b0714 78%)', glow: 'rgba(255,20,100,0.48)', border: '#ff1464', text: '#fbcfe8' }
 };
 
-const DECOY_ITEMS: Array<{ title: string; subtitle: string; rarity: RarityTier; icon: string }> = [
-  { title: '15.000 CR', subtitle: 'CREDITI', rarity: 'common', icon: 'CR' },
-  { title: '45.000 CR', subtitle: 'CREDITI', rarity: 'rare', icon: 'CR' },
-  { title: '125.000 CR', subtitle: 'JACKPOT CR', rarity: 'epic', icon: 'CR' },
-  { title: '350.000 CR', subtitle: 'MEGA JACKPOT', rarity: 'legendary', icon: 'CR' },
-  { title: 'FERRARI F40', subtitle: 'AUTO LEGGENDARIA', rarity: 'legendary', icon: 'CAR' },
-  { title: 'SKYLINE GT-R R34', subtitle: 'AUTO EPICA', rarity: 'epic', icon: 'CAR' },
-  { title: 'KOENIGSEGG JESKO', subtitle: 'HYPERCAR', rarity: 'legendary', icon: 'CAR' },
-  { title: 'GT3 RS HORIZON ED.', subtitle: 'EDIZIONE SPECIALE', rarity: 'forza_edition', icon: 'FE' },
-  { title: 'VERNICE CAMALEONTE', subtitle: 'ESTETICA', rarity: 'epic', icon: 'PNT' },
-  { title: 'CLACSON FESTIVAL', subtitle: 'CLACSON', rarity: 'rare', icon: 'HRN' },
-  { title: '25.000 CR', subtitle: 'CREDITI', rarity: 'common', icon: 'CR' },
-  { title: '80.000 CR', subtitle: 'CREDITI', rarity: 'rare', icon: 'CR' }
+interface DecoyTile extends WheelspinVisualItem {
+  rarity: RarityTier;
+}
+
+const DECOY_ITEMS: DecoyTile[] = [
+  { type: 'credits', label: '15.000 CR', amount: 15000, rarity: 'common' },
+  { type: 'car', label: 'FERRARI F40', carId: 'ferrari_f40', rarity: 'legendary' },
+  { type: 'paint', label: 'CAMALEONTE AURORA', itemValue: 'chameleon:#00e5ff', accentColor: '#00e5ff', rarity: 'epic' },
+  { type: 'credits', label: '45.000 CR', amount: 45000, rarity: 'rare' },
+  { type: 'car', label: 'SKYLINE GT-R R34', carId: 'skyline_r34', rarity: 'epic' },
+  { type: 'horn', label: 'CLACSON FESTIVAL', rarity: 'rare' },
+  { type: 'credits', label: '125.000 CR', amount: 125000, rarity: 'epic' },
+  { type: 'car', label: 'KOENIGSEGG JESKO', carId: 'koenigsegg_jesko', rarity: 'legendary' },
+  { type: 'paint', label: 'VERNICE ORO OPACO', itemValue: 'matte:#fbbf24', accentColor: '#fbbf24', rarity: 'legendary' },
+  { type: 'car', label: 'GT3 RS HORIZON ED.', carId: 'porsche_gt3_fe', rarity: 'forza_edition' },
+  { type: 'credits', label: '350.000 CR', amount: 350000, rarity: 'legendary' },
+  { type: 'car', label: 'MAZDA RX-7 SPIRIT R', carId: 'mazda_rx7', rarity: 'rare' },
+  { type: 'car', label: 'BUGATTI CHIRON', carId: 'bugatti_chiron', rarity: 'legendary' },
+  { type: 'paint', label: 'CARBONIO FORGIATO', itemValue: 'carbon:#334155', accentColor: '#64748b', rarity: 'epic' },
+  { type: 'forzathon', label: '150 FORZATHON PTS', amount: 150, rarity: 'rare' }
 ];
 
 interface ConfettiPiece {
@@ -66,8 +74,8 @@ export class WheelspinOverlayUI {
       <div class="ws-dialog">
         <div class="ws-header">
           <div>
-            <div class="ws-eyebrow">HORIZON FESTIVAL FORTUNE</div>
-            <h2 class="ws-title" id="ws-modal-title">HORIZON WHEELSPIN</h2>
+            <div class="ws-eyebrow">HORIZON FESTIVAL</div>
+            <h2 class="ws-title" id="ws-modal-title">WHEELSPIN</h2>
           </div>
           <div class="ws-header-counts">
             <span class="ws-pill" id="ws-count-single">WHEELSPIN: 0</span>
@@ -79,8 +87,8 @@ export class WheelspinOverlayUI {
         <div class="ws-result-banner hidden" id="ws-result-banner"></div>
         <div class="ws-actions">
           <button class="fh4-btn-primary" id="ws-spin-single-btn">GIRA WHEELSPIN</button>
-          <button class="fh4-btn-gold" id="ws-spin-super-btn">GIRA SUPER WHEELSPIN (3X)</button>
-          <button class="fh4-btn-secondary" id="ws-buy-spin-btn">COMPRA WHEELSPIN (40.000 CR)</button>
+          <button class="fh4-btn-gold" id="ws-spin-super-btn">SUPER WHEELSPIN (3X)</button>
+          <button class="fh4-btn-secondary" id="ws-buy-spin-btn">ACQUISTA (40.000 CR)</button>
         </div>
       </div>
     `;
@@ -127,8 +135,8 @@ export class WheelspinOverlayUI {
     const supEl = this.root.querySelector('#ws-count-super');
     const titleEl = this.root.querySelector('#ws-modal-title');
     if (sEl) sEl.textContent = `WHEELSPIN: ${p.wheelspins}`;
-    if (supEl) supEl.textContent = `SUPER WHEELSPIN: ${p.superWheelspins}`;
-    if (titleEl) titleEl.textContent = this.currentMode === 'super' ? 'HORIZON SUPER WHEELSPIN' : 'HORIZON WHEELSPIN';
+    if (supEl) supEl.textContent = `SUPER: ${p.superWheelspins}`;
+    if (titleEl) titleEl.textContent = this.currentMode === 'super' ? 'SUPER WHEELSPIN' : 'WHEELSPIN';
 
     const btnSingle = this.root.querySelector('#ws-spin-single-btn') as HTMLButtonElement | null;
     const btnSuper = this.root.querySelector('#ws-spin-super-btn') as HTMLButtonElement | null;
@@ -148,9 +156,9 @@ export class WheelspinOverlayUI {
         <div class="ws-reel-pointer"></div>
         <div class="ws-reel-window">
           <div class="ws-reel-strip" id="ws-strip-${r}">
-            ${this._tileHtml(DECOY_ITEMS[(r * 3) % DECOY_ITEMS.length])}
-            ${this._tileHtml(DECOY_ITEMS[(r * 3 + 4) % DECOY_ITEMS.length])}
-            ${this._tileHtml(DECOY_ITEMS[(r * 3 + 7) % DECOY_ITEMS.length])}
+            ${this._tileHtml(DECOY_ITEMS[(r * 4) % DECOY_ITEMS.length])}
+            ${this._tileHtml(DECOY_ITEMS[(r * 4 + 1) % DECOY_ITEMS.length])}
+            ${this._tileHtml(DECOY_ITEMS[(r * 4 + 2) % DECOY_ITEMS.length])}
           </div>
         </div>
       `;
@@ -158,14 +166,19 @@ export class WheelspinOverlayUI {
     }
   }
 
-  private _tileHtml(item: { title: string; subtitle: string; rarity: RarityTier; icon: string }): string {
+  private _tileHtml(item: DecoyTile): string {
     const st = RARITY_STYLES[item.rarity];
     return `
-      <div class="ws-tile" style="background:${st.bg};border-color:${st.border}">
-        <div class="ws-tile-badge" style="color:${st.text}">${st.label}</div>
-        <div class="ws-tile-icon">${item.icon}</div>
-        <div class="ws-tile-title">${item.title}</div>
-        <div class="ws-tile-sub">${item.subtitle}</div>
+      <div class="ws-tile" style="background:${st.bg};border-color:${st.border};--ws-glow:${st.glow}">
+        <div class="ws-tile-top">
+          <span class="ws-tile-badge" style="color:${st.text}">${st.label}</span>
+        </div>
+        <div class="ws-tile-visual">
+          ${renderWheelspinPrizeArt(item)}
+        </div>
+        <div class="ws-tile-footer">
+          <div class="ws-tile-title">${item.label}</div>
+        </div>
       </div>
     `;
   }
@@ -199,8 +212,8 @@ export class WheelspinOverlayUI {
     const wrap = this.root.querySelector('#ws-reels-wrap') as HTMLElement;
     wrap.innerHTML = '';
 
-    const TILE_H = 116;
-    const TARGET_INDEX = 26;
+    const TILE_H = 132;
+    const TARGET_INDEX = 24;
     const strips: Array<{ el: HTMLElement; durMs: number; lastTickIdx: number; targetY: number }> = [];
 
     rewards.forEach((rw, rIdx) => {
@@ -214,9 +227,15 @@ export class WheelspinOverlayUI {
       let html = '';
       for (let i = 0; i < TARGET_INDEX + 4; i++) {
         if (i === TARGET_INDEX) {
-          const icon = rw.type === 'car' ? 'CAR' : rw.type === 'credits' ? 'CR' : rw.type === 'paint' ? 'PNT' : rw.type === 'forzathon' ? 'FP' : 'HRN';
-          const sub = rw.type === 'car' ? 'VEICOLO' : rw.type === 'credits' ? 'CREDITI' : rw.type.toUpperCase();
-          html += this._tileHtml({ title: rw.label, subtitle: sub, rarity: rw.rarity, icon });
+          html += this._tileHtml({
+            type: rw.type,
+            label: rw.label,
+            rarity: rw.rarity,
+            carId: rw.carId,
+            amount: rw.amount,
+            itemValue: rw.itemValue,
+            accentColor: rw.accentColor
+          });
         } else {
           const d = DECOY_ITEMS[(i * 7 + rIdx * 5) % DECOY_ITEMS.length];
           html += this._tileHtml(d);
@@ -231,7 +250,7 @@ export class WheelspinOverlayUI {
       const targetY = (TARGET_INDEX - 1) * TILE_H;
       strips.push({
         el: strip,
-        durMs: 2400 + rIdx * 550,
+        durMs: 2200 + rIdx * 520,
         lastTickIdx: 0,
         targetY
       });

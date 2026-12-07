@@ -1736,8 +1736,9 @@ export function stepOpenWorldCarPhysics(
   } else {
     const pitchSlope = postSurf.normalX * newSin + postSurf.normalZ * newCos;
     const rollSlope = postSurf.normalX * (-newCos) + postSurf.normalZ * newSin;
-    car.roadPitch += (THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(pitchSlope, -0.45, 0.45)), -0.45, 0.45) - car.roadPitch) * Math.min(1, dt * 14);
-    car.roadRoll += (THREE.MathUtils.clamp(-Math.asin(THREE.MathUtils.clamp(rollSlope, -0.35, 0.35)), -0.35, 0.35) - car.roadRoll) * Math.min(1, dt * 14);
+    const maxRoll = postSurf.onRoad ? 0.13 : 0.28;
+    car.roadPitch += (THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(pitchSlope, -0.38, 0.38)), -0.38, 0.38) - car.roadPitch) * Math.min(1, dt * 14);
+    car.roadRoll += (THREE.MathUtils.clamp(-Math.asin(THREE.MathUtils.clamp(rollSlope, -maxRoll, maxRoll)), -maxRoll, maxRoll) - car.roadRoll) * Math.min(1, dt * 14);
   }
 
   // Soft boundary / obstacle collision reflection

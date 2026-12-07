@@ -3059,7 +3059,7 @@ function addMonzaPhotorealisticWorld(
  * Builds 40 real 3D arched, cupped, drooping pine bough-fans spiraling in phyllotaxis whorls around the 3D trunk,
  * with UV (0.5, 0) anchored directly at the trunk bark and fanning outward into 1K pine needles!
  */
-function buildPineFrondCanopyGeo(): THREE.BufferGeometry {
+export function buildPineFrondCanopyGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
 
   const nBoughs = 18;
@@ -3146,7 +3146,7 @@ function buildPineFrondCanopyGeo(): THREE.BufferGeometry {
   return merged;
 }
 
-function buildDeciduousCardCanopyGeo(): THREE.BufferGeometry {
+export function buildDeciduousCardCanopyGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const centers = [
     { x: 0.0,  y: 6.3, z: 0.0,  s: 5.0 },
@@ -3296,7 +3296,7 @@ function buildFastGrassTuftGeo(): THREE.BufferGeometry {
 /**
  * Builds an Organic Curved 3D Tree Trunk with Flared Roots & Primary Limbs (~170 tris instead of 1,388 = 8x lighter!)
  */
-function buildBranchedTrunkGeo(isTallPine = false): THREE.BufferGeometry {
+export function buildBranchedTrunkGeo(isTallPine = false): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
 
   if (isTallPine) {

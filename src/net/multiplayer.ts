@@ -889,10 +889,68 @@ export class MultiplayerRoomManager {
     this.onSyncGo?.();
   }
 
+  // Distance-based Telemetry Tick Rate LOD (30Hz near <140m, 15Hz mid 140-420m, 5Hz distant >420m)
+  private _getAdaptiveTelemetryIntervalMs(player: CarState): number {
+    if (this.remoteSnaps.size === 0) return 32;
+    let minDistSq = Infinity;
+    for (const snap of this.remoteSnaps.values()) {
+      const dx = snap.targetPos.x - player.pos.x;
+      const dz = snap.targetPos.z - player.pos.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < minDistSq) minDistSq = d2;
+    }
+    if (minDistSq < 140 * 140) return 32;      // ~30 Hz close proximity
+    if (minDistSq < 420 * 420) return 66;      // ~15 Hz mid-range
+    return 190;                                // ~5 Hz distant horizon LOD
+  }
+
+  /**
+   * Compact 44-byte Binary Bit-Packed Telemetry Encoder (Chunk-Relative Quantized Int16)
+   * Shrinks raw vehicle telemetry payloads by ~80% vs verbose JSON for unreliable UDP-style DataChannels.
+   */
+  public static packTelemetryBinary(pkt: CarTelemetryPacket): ArrayBuffer {
+    const CHUNK = 460;
+    const chunkX = Math.floor(pkt.x / CHUNK);
+    const chunkZ = Math.floor(pkt.z / CHUNK);
+    const relX = Math.max(-32767, Math.min(32767, Math.round((pkt.x - chunkX * CHUNK) * 64)));
+    const relZ = Math.max(-32767, Math.min(32767, Math.round((pkt.z - chunkZ * CHUNK) * 64)));
+    const buf = new ArrayBuffer(44);
+    const dv = new DataView(buf);
+    dv.setUint8(0, 0xA2); // Binary Horizon Telemetry magic byte
+    const flags =
+      (pkt.drs ? 1 : 0) |
+      (pkt.brake > 0.1 ? 2 : 0) |
+      ((pkt.handbrake ?? 0) > 0.1 ? 4 : 0) |
+      (pkt.finished ? 8 : 0);
+    dv.setUint8(1, flags);
+    dv.setInt8(2, Math.max(-128, Math.min(127, chunkX)));
+    dv.setInt8(3, Math.max(-128, Math.min(127, chunkZ)));
+    dv.setUint32(4, pkt.seq, true);
+    dv.setUint32(8, pkt.ts >>> 0, true);
+    dv.setInt16(12, relX, true);
+    dv.setInt16(14, Math.max(-32767, Math.min(32767, Math.round(pkt.y * 64))), true);
+    dv.setInt16(16, relZ, true);
+    dv.setInt16(18, Math.max(-32767, Math.min(32767, Math.round(pkt.vx * 64))), true);
+    dv.setInt16(20, Math.max(-32767, Math.min(32767, Math.round((pkt.vy ?? 0) * 64))), true);
+    dv.setInt16(22, Math.max(-32767, Math.min(32767, Math.round(pkt.vz * 64))), true);
+    dv.setInt16(24, Math.max(-32767, Math.min(32767, Math.round(pkt.yaw * 4096))), true);
+    dv.setInt16(26, Math.max(-32767, Math.min(32767, Math.round((pkt.pitch ?? 0) * 4096))), true);
+    dv.setInt16(28, Math.max(-32767, Math.min(32767, Math.round(pkt.speed * 64))), true);
+    dv.setInt16(30, Math.max(-32767, Math.min(32767, Math.round(pkt.steer * 10000))), true);
+    dv.setInt16(32, Math.max(-32767, Math.min(32767, Math.round((pkt.driftAngle ?? 0) * 100))), true);
+    dv.setUint16(34, Math.max(0, Math.min(65535, pkt.rpm)), true);
+    dv.setInt8(36, pkt.gear);
+    dv.setUint8(37, (pkt.hornSeq ?? 0) & 0xff);
+    dv.setUint16(38, Math.max(0, Math.min(65535, pkt.piScore ?? 800)), true);
+    dv.setFloat32(40, pkt.clock, true);
+    return buf;
+  }
+
   public broadcastLocalTelemetry(player: CarState, raceClock: number): void {
     if (!this.isConnected) return;
     const now = performance.now();
-    if (now - this.lastTelemetrySentMs < 32) return; // Clean ~30Hz unreliable telemetry tick
+    const adaptiveInterval = this._getAdaptiveTelemetryIntervalMs(player);
+    if (now - this.lastTelemetrySentMs < adaptiveInterval) return;
     this.lastTelemetrySentMs = now;
     this.localSeq++;
 
@@ -950,9 +1008,9 @@ export class MultiplayerRoomManager {
     const latest = this.remoteSnaps.get(car.remotePeerId);
     if (!latest) return;
 
-    // Adaptive jitter buffer based on measured inter-packet interval (prevents buffer underruns on 20-30fps peers!)
-    const avgInt = this.remoteAvgIntervalMs.get(car.remotePeerId) ?? 38;
-    const jitterBufMs = Math.max(85, Math.min(210, avgInt * 2.2));
+    // Adaptive 75-180ms jitter interpolation buffer based on measured inter-packet interval
+    const avgInt = this.remoteAvgIntervalMs.get(car.remotePeerId) ?? 36;
+    const jitterBufMs = Math.max(75, Math.min(180, avgInt * 2.1));
 
     // Interpolate strictly on SENDER's monotonic clock (never erratic local arrival timestamps!)
     const offset = this.remoteClockOffsets.get(car.remotePeerId) ?? (performance.now() - latest.senderTimeMs);

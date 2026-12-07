@@ -511,8 +511,8 @@ export class HorizonWorldNetwork {
         };
         this.segments.push(seg);
 
-        // Register in spatial grid cells within road blend radius (halfWidth + 24m)
-        const pad = def.halfWidth + 24;
+        // Register in spatial grid cells within road blend & terrain-carving radius (halfWidth + 36m)
+        const pad = def.halfWidth + 36;
         const minX = Math.min(a.x, b.x) - pad;
         const maxX = Math.max(a.x, b.x) + pad;
         const minZ = Math.min(a.z, b.z) - pad;

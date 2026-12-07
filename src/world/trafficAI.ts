@@ -128,19 +128,55 @@ export class OpenWorldTrafficManager {
     });
 
     const capacity = Math.max(1, totalCount);
-    const bodyGeo = new THREE.BoxGeometry(1.92, 0.72, 4.45);
-    const bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.32, metalness: 0.55 });
+    // Sculpted low-poly coupe/sedan body profile (extruded sleek side silhouette instead of flat box!)
+    const bodyShape = new THREE.Shape();
+    bodyShape.moveTo(-2.22, 0.08);
+    bodyShape.lineTo(-2.12, 0.56);
+    bodyShape.lineTo(-1.15, 0.68);
+    bodyShape.lineTo(1.22, 0.64);
+    bodyShape.lineTo(2.14, 0.44);
+    bodyShape.lineTo(2.22, 0.14);
+    bodyShape.lineTo(1.98, 0.06);
+    bodyShape.lineTo(-2.06, 0.06);
+    bodyShape.closePath();
+    const bodyGeo = new THREE.ExtrudeGeometry(bodyShape, {
+      depth: 1.88,
+      bevelEnabled: true,
+      bevelThickness: 0.07,
+      bevelSize: 0.06,
+      bevelSegments: 2
+    });
+    bodyGeo.translate(0, -0.35, -0.94);
+    bodyGeo.rotateY(Math.PI / 2);
+    bodyGeo.computeVertexNormals();
+    const bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.24, metalness: 0.65, envMapIntensity: 1.25 });
     this.bodyMesh = new THREE.InstancedMesh(bodyGeo, bodyMat, capacity);
 
-    const cabinGeo = new THREE.BoxGeometry(1.62, 0.56, 2.25);
-    const cabinMat = new THREE.MeshStandardMaterial({ color: '#141922', roughness: 0.14, metalness: 0.85 });
+    // Sleek sloped dark glass cabin greenhouse
+    const cabShape = new THREE.Shape();
+    cabShape.moveTo(-1.26, 0.0);
+    cabShape.lineTo(-0.72, 0.52);
+    cabShape.lineTo(0.46, 0.52);
+    cabShape.lineTo(1.06, 0.0);
+    cabShape.closePath();
+    const cabinGeo = new THREE.ExtrudeGeometry(cabShape, {
+      depth: 1.48,
+      bevelEnabled: true,
+      bevelThickness: 0.05,
+      bevelSize: 0.04,
+      bevelSegments: 1
+    });
+    cabinGeo.translate(0, 0, -0.74);
+    cabinGeo.rotateY(Math.PI / 2);
+    cabinGeo.computeVertexNormals();
+    const cabinMat = new THREE.MeshStandardMaterial({ color: '#0e141f', roughness: 0.10, metalness: 0.90, envMapIntensity: 1.5 });
     this.cabinMesh = new THREE.InstancedMesh(cabinGeo, cabinMat, capacity);
 
-    const headGeo = new THREE.BoxGeometry(1.55, 0.18, 0.12);
+    const headGeo = new THREE.BoxGeometry(1.56, 0.14, 0.14);
     const headMat = new THREE.MeshBasicMaterial({ color: '#fff8dc' });
     this.headMesh = new THREE.InstancedMesh(headGeo, headMat, capacity);
 
-    const tailGeo = new THREE.BoxGeometry(1.58, 0.16, 0.12);
+    const tailGeo = new THREE.BoxGeometry(1.62, 0.14, 0.14);
     const tailMat = new THREE.MeshBasicMaterial({ color: '#ff1e38' });
     this.tailMesh = new THREE.InstancedMesh(tailGeo, tailMat, capacity);
 
