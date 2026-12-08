@@ -1,16 +1,17 @@
 /**
- * APEX HORIZON 2.0 — Clean Forza Horizon 4 Festival (FH4F) UI Controller
+ * APEX HORIZON 2.4 — Clean Forza Horizon 4 Festival (FH4F) UI Controller
  * Manages the entire clean menu experience over the Open-Air 3D Festival Pavilion:
- * - Top FH4 Navigation Bar & Profile Strip (CR, XP, Level, Wheelspins, Season)
- * - Bento Home Hub over unobstructed 3D car showcase
- * - Open World & Classic GP Event Launcher
- * - Horizontal Garage & Autoshow Carousel with PI Badges & 6 FH4 Stat Bars
- * - Live 3D Upgrade Workshop (Engine, Exhaust, Turbo/Supercharger, Tires, Suspension, Brakes, Weight, Aero, Drivetrain, Paint/Plate/Underglow, 4x2 Car Mastery)
- * - Festival Playlist & Forzathon Shop
- * - Real-Time Online Convoy (Horizon Life + Private Rooms)
- * - 2-Column Clean Settings with FPS Impact & Credit Bonus Calculator
+ * - Top FH4 Navigation Bar (incl. restored WIKI Encyclopedia) & Custom Driver Avatar/Name Profile Modal
+ * - Full-Height-Icon Bento Home Hub + Showroom Forzavista Rev/Headlight trigger
+ * - 2-Column Photo-Rich Events Hub with Right-Side Detailed Inspector, Photo Gallery & GP Mode Grid
+ * - Horizontal Garage & Autoshow Carousel (w/ Wheelspin-Exclusive Koenigsegg Jesko)
+ * - Live 3D Upgrade Workshop (visible 3D Carbon Spoilers, Splitters, Burnt-Titanium Exhausts!)
+ * - Restored WIKI Encyclopedia (Horizon Valley + F1 Academy with illustrated SVG diagrams)
+ * - Granular Graphics Settings + Interactive Visual QWERTY Keyboard Map + 4 Selectable HUD Presets
+ * - Reusable renderSettingsInto() for instant In-Game Pause Settings without exiting the drive!
  */
 import { QUALITY_CONFIG, TEAMS, TRACKS } from '../core/config';
+import { TRANSLATIONS, type WikiCategory } from '../core/i18n';
 import type {
   GameMode,
   GameSettings,
@@ -35,7 +36,14 @@ import {
 import type { MultiplayerRoomManager } from '../net/multiplayer';
 import type { HorizonWorldNetwork, WorldEventDef } from '../world/roadNetwork';
 import type { ShowroomCamPreset } from '../render/showroom';
-import { getCarThumbUrl, seasonIcon, uiIcon } from './icons';
+import {
+  AVATAR_COLORS,
+  AVATAR_PRESETS,
+  getCarThumbUrl,
+  renderAvatarSvg,
+  seasonIcon,
+  uiIcon
+} from './icons';
 
 export type HorizonTabId =
   | 'home'
@@ -45,6 +53,7 @@ export type HorizonTabId =
   | 'upgrade'
   | 'festival'
   | 'online'
+  | 'wiki'
   | 'settings';
 
 export type SettingsCategoryId = 'graphics' | 'difficulty' | 'audio' | 'controls' | 'career';
@@ -64,6 +73,7 @@ export interface HorizonUICallbacks {
   onOpenWheelspin: (mode: 'single' | 'super') => void;
   onRadioChange?: (station: 'pulse' | 'bass' | 'synth' | 'off') => void;
   onRequestWebHID?: () => Promise<string>;
+  onShowroomRev?: () => void;
 }
 
 const PI_COLORS: Record<PIClass, string> = {
@@ -98,6 +108,233 @@ const SEASON_LABELS: Record<SeasonType, string> = {
   winter: 'INVERNO'
 };
 
+interface EventRichMeta {
+  evId: string;
+  badge: string;
+  accent: string;
+  photo: string;
+  gallery: string[];
+  location: string;
+  routeDesc: string;
+  howToWin: string;
+}
+
+const FEATURED_OW_EVENTS: EventRichMeta[] = [
+  {
+    evId: 'drag_quarter',
+    badge: 'DRAG 1/4 MIGLIO',
+    accent: '#f97316',
+    photo: './assets/events/drag.webp',
+    gallery: ['./assets/events/drag.webp', './assets/events/festival.webp', './assets/events/sprint.webp'],
+    location: 'Aeroporto Horizon · Pista Principale 402m',
+    routeDesc: 'Sfida pura di accelerazione da fermo sulla pista in cemento dell’Aeroporto Horizon con semaforo NHRA Christmas Tree reale.',
+    howToWin: 'Scatta appena si accende la luce VERDE senza anticipare (Red Light = partenza falsa). Usa trazione AWD e gomme Slick in Officina per scendere sotto i 9.5 secondi!'
+  },
+  {
+    evId: 'drag_half',
+    badge: 'DRAG 1/2 MIGLIO',
+    accent: '#ea580c',
+    photo: './assets/events/sprint.webp',
+    gallery: ['./assets/events/sprint.webp', './assets/events/drag.webp', './assets/events/showroom.webp'],
+    location: 'Aeroporto Horizon · Rettilineo Lungo 804m',
+    routeDesc: 'Mezzo miglio lanciato ad altissima velocità dove emergono la potenza massima del motore e l’aerodinamica sopra i 320 km/h.',
+    howToWin: 'Scegli una Hypercar (Chiron, Jesko o F1) o monta Twin-Turbo + Riduzione Peso per battere il muro delle 3 stelle.'
+  },
+  {
+    evId: 'dz_port_park',
+    badge: 'DRIFT ZONE',
+    accent: '#ff1464',
+    photo: './assets/events/drift.webp',
+    gallery: ['./assets/events/drift.webp', './assets/events/rain.webp', './assets/events/festival.webp'],
+    location: 'Porto Industriale & Piazzale Container',
+    routeDesc: 'Percorso tecnico tra container e gru portuali disegnato per concatenare derapate lunghe e cambi di direzione fluidi.',
+    howToWin: 'Mantieni un angolo di sbandata tra 20° e 55° usando [SPAZIO] per iniziare il traverso e dosando gas e controsterzo. Non uscire fuori pista per non azzerare il moltiplicatore!'
+  },
+  {
+    evId: 'hillclimb_alpine',
+    badge: 'SCALATA 12 TORNANTI',
+    accent: '#22c55e',
+    photo: './assets/events/alpine.webp',
+    gallery: ['./assets/events/alpine.webp', './assets/events/winter.webp', './assets/events/alpine_gp.webp'],
+    location: 'Passo Alpino · Quota 140m → Vet­ta',
+    routeDesc: 'Salita mozzafiato stile Pikes Peak / Passo dello Stelvio con 12 tornanti stretti, dislivelli veri e muretti panoramici.',
+    howToWin: 'Frena dritto prima di ogni tornante, sfiora l’Apex interno e spalanca il gas in uscita. Gli upgrade Freni e Aero Stage 2 fanno la differenza!'
+  },
+  {
+    evId: 'race_road_sprint',
+    badge: 'ROAD SPRINT',
+    accent: '#2563eb',
+    photo: './assets/events/festival.webp',
+    gallery: ['./assets/events/festival.webp', './assets/events/sprint.webp', './assets/events/alpine.webp'],
+    location: 'Horizon Festival → Lago Smeraldo',
+    routeDesc: 'Gara punto-a-punto veloce attraverso i viali alberati del Festival fino alla panoramica del Lago Smeraldo.',
+    howToWin: 'Centra ogni checkpoint luminoso lungo la strada evitando il traffico civile. Usa la scia sui rettilinei veloci!'
+  },
+  {
+    evId: 'race_street_scene',
+    badge: 'STREET SCENE NOTTE',
+    accent: '#a855f7',
+    photo: './assets/events/rain.webp',
+    gallery: ['./assets/events/rain.webp', './assets/events/city_gp.webp', './assets/events/drift.webp'],
+    location: 'Autostrada Est & Distretto Portuale',
+    routeDesc: 'Gara clandestina ad alta tensione su asfalto umido illuminato dai fari LED e lampioni stradali.',
+    howToWin: 'Attenzione alle staccate sul bagnato e al traffico aperto: mantieni traiettorie pulite e taglia il traguardo entro il tempo limite.'
+  },
+  {
+    evId: 'race_dirt_rally',
+    badge: 'DIRT RALLY',
+    accent: '#eab308',
+    photo: './assets/events/winter.webp',
+    gallery: ['./assets/events/winter.webp', './assets/events/alpine.webp', './assets/events/desert_gp.webp'],
+    location: 'Sentieri Sterrati del Lago & Colline',
+    routeDesc: 'Speciale Rally mista su sterrato, fango e ghiaia dove il controllo del sovrasterzo è tutto.',
+    howToWin: 'Monta Pneumatici Rally e Sospensioni Offroad + Trazione AWD in Officina per avere trazione totale fuori dall’asfalto.'
+  },
+  {
+    evId: 'ds_airport',
+    badge: 'SALTO PERICOLOSO',
+    accent: '#ffb703',
+    photo: './assets/events/drag.webp',
+    gallery: ['./assets/events/drag.webp', './assets/events/festival.webp', './assets/events/alpine.webp'],
+    location: 'Rampa Hangar Aeroporto',
+    routeDesc: 'Prendi la rincorsa da 500 metri sulla pista di decollo e lanciati dalla rampa ad oltre 300 km/h!',
+    howToWin: 'Allinea perfettamente il muso al centro della rampa e tieni giù tutto il gas fino allo stacco: l’atterraggio pulito convalida la distanza in metri.'
+  }
+];
+
+const GP_TRACK_RICH: Record<string, { photo: string; gallery: string[]; desc: string; tip: string }> = {
+  monza: {
+    photo: './assets/events/monza.webp',
+    gallery: ['./assets/events/monza.webp', './assets/events/sprint.webp', './assets/events/festival.webp'],
+    desc: 'Il Tempio della Velocità immerso nel parco alberato: staccate violente da 340 km/h, chicane tecniche e la mitica Curva Parabolica.',
+    tip: 'Sulle monoposto F1 usa il DRS [SHIFT] nei rettilinei principali per guadagnare +18 km/h in sorpasso.'
+  },
+  alpine: {
+    photo: './assets/events/alpine_gp.webp',
+    gallery: ['./assets/events/alpine_gp.webp', './assets/events/alpine.webp', './assets/events/winter.webp'],
+    desc: 'Circuito montano veloce con saliscendi naturali, curve in appoggio ad alta velocità e foreste di conifere.',
+    tip: 'Carica bene l’aerodinamica e sfrutta tutti i cordoli rosso-bianchi per mantenere velocità di percorrenza.'
+  },
+  desert: {
+    photo: './assets/events/desert_gp.webp',
+    gallery: ['./assets/events/desert_gp.webp', './assets/events/drag.webp', './assets/events/monza.webp'],
+    desc: 'Tracciato moderno nel deserto al tramonto con curve a raggio variabile e lunghe zone di frenata in appoggio.',
+    tip: 'Gestisci bene il surriscaldamento gomme nelle curve lunghe ed evita di finire sulla sabbia esterna.'
+  },
+  city: {
+    photo: './assets/events/city_gp.webp',
+    gallery: ['./assets/events/city_gp.webp', './assets/events/rain.webp', './assets/events/drift.webp'],
+    desc: 'Circuito cittadino notturno tra grattacieli illuminati e muretti a filo pista: zero margine di errore!',
+    tip: 'La precisione in staccata vale più della velocità pura: sfiora i muretti in uscita senza toccarli.'
+  }
+};
+
+const GP_MODES: Array<{ id: GameMode; name: string; sub: string }> = [
+  { id: 'quick_race', name: 'Gara Veloce GP', sub: 'Griglia 10 Auto · 3 Giri' },
+  { id: 'time_attack', name: 'Time Attack', sub: 'Giro Secco & Ghost' },
+  { id: 'knockout', name: 'Eliminazione', sub: 'Ultimo eliminato ogni giro' },
+  { id: 'cops_robbers', name: 'Guardie e Ladri', sub: 'Inseguimento ad alta velocità' },
+  { id: 'infection', name: 'Infezione Virus', sub: 'Sopravvivi al contagio in pista' }
+];
+
+const HORIZON_WIKI_CATEGORY: WikiCategory = {
+  id: 'horizon_ow',
+  tabLabel: '0. HORIZON VALLEY & TUNING',
+  articles: [
+    {
+      badge: 'OPEN WORLD 3.2 KM',
+      badgeColor: '#ff1464',
+      title: 'Esplorazione Horizon Valley, Biomi & Stagioni Live',
+      subtitle: '6 Biomi interconnessi e 4 stagioni che cambiano fisica e ambiente in tempo reale',
+      body: 'Horizon Valley è un mondo aperto continuo senza schermate di caricamento con <strong>Festival Hub</strong>, <strong>Autostrada</strong>, <strong>Aeroporto Drag</strong>, <strong>Passo Alpino</strong>, <strong>Porto Drift</strong> e <strong>Lago Smeraldo</strong>.<br>• <strong>Stagioni Dinamiche:</strong> In <em>Inverno</em> il Lago Smeraldo ghiaccia completamente diventando una pista drift da 400m!<br>• <strong>Mappa Multi-Livello [M]:</strong> Scegli tra vista <strong>Stradale</strong>, <strong>Sputnik Satellite</strong> con mirino telemetrico o <strong>Vista 3D Live</strong> dall’alto per teletrasportarti ovunque.',
+      proTip: 'Cerca i 15 Pannelli Bonus (CR & Viaggio Rapido) e i 4 Tesori Nascosti (Barn Finds) esplorando fuori strada!'
+    },
+    {
+      badge: 'DRIFT & SKILL CHAIN',
+      badgeColor: '#ffb703',
+      title: 'Come fare Drift Perfetti e Moltiplicatori Skill ×5.0',
+      subtitle: 'Tecnica del freno a mano [SPAZIO] e gestione della catena punti',
+      body: 'Premendo <strong>[SPAZIO]</strong> in ingresso curva blocchi le ruote posteriori innescando il sovrasterzo controllato. Rilascia il freno a mano, controsterza nella direzione della sbandata e modula il gas.<br>• <strong>Catena Skill:</strong> Concatena <em>Drift, Velocità, Quasi Incidente, Salto e Distruzione</em> per far salire il moltiplicatore fino a <strong>×5.0</strong> e accumulare <strong>Punti Abilità (SP)</strong> per la Maestria Auto.<br>• <strong>Riavvolgimento [BACKSPACE]:</strong> Sbagliato una curva? Premi Backspace per tornare indietro fino a 10 secondi!',
+      proTip: 'Per il massimo punteggio Drift, compra in Officina il preset BUILD DRIFT (trazione RWD + gomme Drift + sospensioni dedicate).'
+    },
+    {
+      badge: 'OFFICINA 3D & CLASSI PI',
+      badgeColor: '#00d4ff',
+      title: 'Upgrade 3D Visibili, Classi PI (D → X) e Wheelspin Esclusive',
+      subtitle: 'Personalizza prestazioni reali ed estetica aerodinamica sulla tua supercar',
+      body: 'Ogni veicolo ha un <strong>Performance Index (PI)</strong> calcolato da potenza, peso, aderenza e trazione (classi D, C, B, A, S1, S2, X).<br>• <strong>Kit Carrozzeria 3D Visibili:</strong> Acquistando <em>Aerodinamica Forza GT Stage 1/2</em> monti dal vivo Splitter anteriore in carbonio, Minigonne, Diffusore e un <strong>Alettone Posteriore GT3 Swan-Neck</strong>! Lo <em>Scarico Stage 1/2</em> installa terminali in <strong>Titanio Bruciato Blu</strong>.<br>• <strong>Esclusiva Wheelspin:</strong> Quasi tutte le supercar si comprano nell’Autoshow con i Crediti, ma la leggendaria <strong>Koenigsegg Jesko</strong> è drop esclusivo della Fortune Wheelspin!',
+      proTip: 'Premi [L] durante la guida per aprire la Telemetria Live Forza (CV, RPM, Forza G, temperatura gomme e grip).'
+    },
+    {
+      badge: 'CONVOY ONLINE',
+      badgeColor: '#22c55e',
+      title: 'Horizon Life Multiplayer & Forza Link Quick-Chat',
+      subtitle: 'Guida in tempo reale con altri piloti nella stessa mappa',
+      body: 'Entra in <strong>Horizon Life</strong> o crea una stanza Convoy privata dalla scheda ONLINE: puoi condividere il link invito o aprire una seconda scheda del browser per testare subito la guida sincronizzata.<br>• <strong>Sfida Testa a Testa [X]:</strong> Avvicinati a un altro pilota e premi [X] per lanciare una gara sprint istantanea.<br>• <strong>Quick-Chat [1-4]:</strong> Usa i tasti 1, 2, 3 e 4 mentre guidi per inviare messaggi rapidi al Convoy ("Seguimi!", "Bella derapata!", "Gara Drag?", "Andiamo!").',
+      proTip: 'Clicca sul tuo Profilo in alto a destra nel menu per scegliere il tuo Nome Pilota personalizzato e il tuo Avatar SVG!'
+    }
+  ]
+};
+
+interface KeyDef {
+  code: string;
+  label: string;
+  w?: number;
+  group?: 'drive' | 'action' | 'view' | 'social';
+  title?: string;
+  desc?: string;
+}
+
+const KEYBOARD_ROWS: KeyDef[][] = [
+  [
+    { code: 'ESC', label: 'ESC', w: 1.35, group: 'view', title: 'Menu Pausa & Impostazioni Live', desc: 'Mette in pausa la guida e apre accesso diretto a Impostazioni Grafica, HUD, Comandi, Mappa e Foto.' },
+    { code: '1', label: '1', group: 'social', title: 'Quick-Chat #1: "Seguimi!"', desc: 'Invia un messaggio rapido Forza Link al Convoy.' },
+    { code: '2', label: '2', group: 'social', title: 'Quick-Chat #2: "Bella derapata!"', desc: 'Complimenta gli altri piloti nel Convoy.' },
+    { code: '3', label: '3', group: 'social', title: 'Quick-Chat #3: "Drag all’Aeroporto?"', desc: 'Invita il Convoy alla pista Drag 1/4 di Miglio.' },
+    { code: '4', label: '4', group: 'social', title: 'Quick-Chat #4: "Via! Al massimo!"', desc: 'Segnale di partenza rapida per il Convoy.' },
+    { code: '5', label: '5' }, { code: '6', label: '6' }, { code: '7', label: '7' }, { code: '8', label: '8' }, { code: '9', label: '9' }, { code: '0', label: '0' },
+    { code: 'BACKSPACE', label: 'BACKSPACE', w: 2.2, group: 'action', title: 'Riavvolgimento Forza (Rewind)', desc: 'Riavvolge il tempo fino a 10 secondi indietro per ripetere curve, salti o evitare incidenti!' }
+  ],
+  [
+    { code: 'TAB', label: 'TAB', w: 1.45 },
+    { code: 'Q', label: 'Q', group: 'drive', title: 'Scala Marcia (Cambio Manuale)', desc: 'Scala una marcia verso il basso quando il Cambio Manuale è attivo.' },
+    { code: 'W', label: 'W', group: 'drive', title: 'Acceleratore', desc: 'Accelera in avanti. Se stai andando in retromarcia, frena subito e riparte in avanti!' },
+    { code: 'E', label: 'E', group: 'drive', title: 'Sali Marcia (Cambio Manuale)', desc: 'Passa alla marcia superiore quando il Cambio Manuale è attivo.' },
+    { code: 'R', label: 'R', group: 'action', title: 'Ripristina Auto su Strada', desc: 'Riposiziona istantaneamente la tua auto dritta sulla carreggiata più vicina.' },
+    { code: 'T', label: 'T', group: 'social', title: 'Clacson Personalizzato', desc: 'Suona il clacson equipaggiato (udibile anche dagli altri giocatori online!).' },
+    { code: 'Y', label: 'Y', group: 'action', title: 'Riavvolgimento Rapido (Alt)', desc: 'Tasto alternativo stile controller Xbox [Y] per il Riavvolgimento Forza.' },
+    { code: 'U', label: 'U' }, { code: 'I', label: 'I' }, { code: 'O', label: 'O' }, { code: 'P', label: 'P' },
+    { code: 'ENTER', label: 'INVIO', w: 2.1, group: 'action', title: 'Avvia Evento al Portale', desc: 'Quando sei fermo su un Portale Evento 3D in Horizon Valley, avvia la gara o il PR Stunt.' }
+  ],
+  [
+    { code: 'CAPS', label: 'CAPS', w: 1.7 },
+    { code: 'A', label: 'A', group: 'drive', title: 'Sterza a Sinistra', desc: 'Sterzata progressiva verso sinistra con controsterzo assistito nel drift.' },
+    { code: 'S', label: 'S', group: 'drive', title: 'Freno / Retromarcia', desc: 'Frena fino all’arresto completo; da fermo inserisce la Retromarcia (R).' },
+    { code: 'D', label: 'D', group: 'drive', title: 'Sterza a Destra', desc: 'Sterzata progressiva verso destra.' },
+    { code: 'F', label: 'F', group: 'view', title: 'Modalità Foto & Drone Libero', desc: 'Congela il mondo 3D per muovere il drone, regolare apertura, filtri ed esportare foto.' },
+    { code: 'G', label: 'G' }, { code: 'H', label: 'H' }, { code: 'J', label: 'J' }, { code: 'K', label: 'K' },
+    { code: 'L', label: 'L', group: 'view', title: 'Telemetria Live Forza', desc: 'Mostra/nasconde il pannello Telemetria in tempo reale (CV, RPM, Forza G, Gomme, Slip).' }
+  ],
+  [
+    { code: 'SHIFT', label: 'SHIFT', w: 2.15, group: 'action', title: 'DRS Ala Mobile (Solo F1 GP)', desc: 'Apre il flap DRS sui rettilinei dei Circuiti GP con monoposto F1. Disattivato sulle stradali per realismo!' },
+    { code: 'Z', label: 'Z' },
+    { code: 'X', label: 'X', group: 'social', title: 'Sfida Testa a Testa (H2H)', desc: 'Sfida istantaneamente un rivale vicino in Horizon Valley ad uno sprint improvvisato!' },
+    { code: 'C', label: 'C', group: 'view', title: 'Cambia Telecamera (4 Visuali)', desc: 'Alterna tra Chase Lontana, Chase Vicina, Cofano e Abitacolo Cockpit 3D.' },
+    { code: 'V', label: 'V' }, { code: 'B', label: 'B' },
+    { code: 'N', label: 'N', group: 'social', title: 'Cambia Stazione Radio Festival', desc: 'Scorre tra Horizon Pulse, Bass Arena, Synthwave e Radio Spenta.' },
+    { code: 'M', label: 'M', group: 'view', title: 'Mappa Interattiva (Stradale / Sputnik / 3D)', desc: 'Apre la Mappa del Mondo con 3 livelli visivi, GPS automatico e Viaggio Rapido.' },
+    { code: 'UP', label: '↑', group: 'drive', title: 'Acceleratore (Frecce)', desc: 'Alternativa al tasto W per accelerare.' }
+  ],
+  [
+    { code: 'CTRL', label: 'CTRL', w: 1.5 },
+    { code: 'ALT', label: 'ALT', w: 1.3 },
+    { code: 'SPACE', label: 'SPAZIO — FRENO A MANO / DRIFT', w: 6.4, group: 'action', title: 'Freno a Mano (Innesca Drift)', desc: 'Blocca il retrotreno per avviare derapate lunghe e tornanti stretti.' },
+    { code: 'LEFT', label: '←', group: 'drive', title: 'Sterza Sinistra (Frecce)', desc: 'Alternativa al tasto A.' },
+    { code: 'DOWN', label: '↓', group: 'drive', title: 'Freno / Retro (Frecce)', desc: 'Alternativa al tasto S.' },
+    { code: 'RIGHT', label: '→', group: 'drive', title: 'Sterza Destra (Frecce)', desc: 'Alternativa al tasto D.' }
+  ]
+];
+
 export class HorizonUIController {
   public activeTab: HorizonTabId = 'home';
   private settingsCat: SettingsCategoryId = 'graphics';
@@ -105,6 +342,18 @@ export class HorizonUIController {
   private garageFilter: 'all' | 'road' | 'f1' | 'fav' = 'all';
   private selectedCarId: string;
   private liveFpsText = '60 FPS · 16.6ms';
+
+  // Events Inspector state
+  private eventsFilter: 'all' | 'ow' | 'gp' = 'all';
+  private selectedEventKey = 'ow:drag_quarter';
+  private selectedEventPhotoIdx = 0;
+  private selectedGpMode: GameMode = 'quick_race';
+
+  // Wiki state
+  private wikiCatIdx = 0;
+
+  // Interactive Keyboard inspector state
+  private selectedKeyCode = 'W';
 
   private root: HTMLElement;
   private navButtons: Map<HorizonTabId, HTMLButtonElement> = new Map();
@@ -121,6 +370,13 @@ export class HorizonUIController {
     this.root = document.getElementById('fh4-menu-overlay') as HTMLElement;
     this.contentHost = document.getElementById('fh4-tab-content') as HTMLElement;
     this.selectedCarId = this.settings.teamId || this.career.profile.ownedCarIds[0] || 'bmw_m4';
+
+    // Sync saved driver name from career profile to multiplayer on startup
+    if (this.career.profile.driverName && this.career.profile.driverName !== 'PILOTA') {
+      this.mp.setDriverName(this.career.profile.driverName);
+    } else if (this.mp.driverName) {
+      this.career.profile.driverName = this.mp.driverName;
+    }
 
     this._mountGpuDiagnosticBanner();
     this._bindTopNav();
@@ -150,8 +406,9 @@ export class HorizonUIController {
 
   public updateLiveFps(fps: number, frameMs: number): void {
     this.liveFpsText = `${Math.round(fps)} FPS · ${frameMs.toFixed(1)}ms`;
-    const el = document.getElementById('fh4-set-live-fps');
-    if (el) el.textContent = this.liveFpsText;
+    document.querySelectorAll('.fh4-live-fps-sync').forEach((el) => {
+      el.textContent = this.liveFpsText;
+    });
   }
 
   public getSelectedTeam(): TeamConfig {
@@ -178,7 +435,7 @@ export class HorizonUIController {
   }
 
   private _bindTopNav(): void {
-    const tabs: HorizonTabId[] = ['home', 'events', 'garage', 'autoshow', 'upgrade', 'festival', 'online', 'settings'];
+    const tabs: HorizonTabId[] = ['home', 'events', 'garage', 'autoshow', 'upgrade', 'festival', 'online', 'wiki', 'settings'];
     tabs.forEach((tab) => {
       const btn = document.querySelector<HTMLButtonElement>(`#fh4-nav-${tab}`);
       if (btn) {
@@ -192,9 +449,8 @@ export class HorizonUIController {
       this.callbacks.onOpenWheelspin(mode);
     });
 
-    document.getElementById('fh4-hdr-wheelspin-btn')?.addEventListener('click', () => {
-      const mode = this.career.profile.superWheelspins > 0 ? 'super' : 'single';
-      this.callbacks.onOpenWheelspin(mode);
+    document.getElementById('fh4-hdr-profile-btn')?.addEventListener('click', () => {
+      this._openProfileModal();
     });
 
     document.getElementById('fh4-hdr-season-btn')?.addEventListener('click', () => {
@@ -208,11 +464,99 @@ export class HorizonUIController {
     });
   }
 
+  private _openProfileModal(): void {
+    const modal = document.getElementById('fh4-profile-modal');
+    const body = document.getElementById('fh4-profile-body');
+    if (!modal || !body) return;
+
+    let draftName = this.career.profile.driverName || this.mp.driverName || 'APEX DRIVER';
+    let draftAvatar = this.career.profile.avatarId || 'helmet';
+    let draftColor = this.career.profile.avatarColor || '#ff1464';
+
+    const renderBody = () => {
+      body.innerHTML = `
+        <div class="fh4-prof-preview">
+          ${renderAvatarSvg(draftAvatar, draftColor, 54)}
+          <div>
+            <div class="fh4-kicker">ANTEPRIMA BADGE PILOTA</div>
+            <strong class="fh4-prof-name-prev">${(draftName || 'APEX DRIVER').toUpperCase()}</strong>
+            <div class="fh4-muted">LV ${this.career.profile.level} · ${this.career.profile.credits.toLocaleString()} CR</div>
+          </div>
+        </div>
+
+        <div class="fh4-field-label" style="margin-top:14px">NOME ACCOUNT / PILOTA (VISIBILE ANCHE ONLINE)</div>
+        <input type="text" id="fh4-prof-name-inp" class="fh4-input" maxlength="16" value="${draftName}" placeholder="Es. KimiApex, DriftKing..." />
+
+        <div class="fh4-field-label" style="margin-top:14px">SCEGLI AVATAR PFP</div>
+        <div class="fh4-avatar-grid">
+          ${AVATAR_PRESETS.map((av) => `
+            <button type="button" class="fh4-avatar-pick ${draftAvatar === av.id ? 'active' : ''}" data-av-id="${av.id}" title="${av.label}">
+              ${renderAvatarSvg(av.id, draftColor, 36)}
+              <span>${av.label}</span>
+            </button>
+          `).join('')}
+        </div>
+
+        <div class="fh4-field-label" style="margin-top:14px">COLORE BADGE</div>
+        <div class="fh4-swatch-grid">
+          ${AVATAR_COLORS.map((hex) => `
+            <button type="button" class="fh4-swatch-btn ${draftColor === hex ? 'active' : ''}" data-av-col="${hex}" style="background:${hex}"></button>
+          `).join('')}
+        </div>
+
+        <div class="fh4-inline-actions" style="margin-top:18px;justify-content:flex-end">
+          <button type="button" class="fh4-btn-ghost" id="fh4-prof-cancel">ANNULLA</button>
+          <button type="button" class="fh4-btn-primary" id="fh4-prof-save">SALVA PROFILO</button>
+        </div>
+      `;
+
+      const nameInp = body.querySelector<HTMLInputElement>('#fh4-prof-name-inp');
+      nameInp?.addEventListener('input', () => {
+        draftName = nameInp.value.slice(0, 16);
+        const prev = body.querySelector('.fh4-prof-name-prev');
+        if (prev) prev.textContent = (draftName || 'APEX DRIVER').toUpperCase();
+      });
+
+      body.querySelectorAll<HTMLButtonElement>('[data-av-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          draftAvatar = btn.dataset.avId || 'helmet';
+          renderBody();
+        });
+      });
+
+      body.querySelectorAll<HTMLButtonElement>('[data-av-col]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          draftColor = btn.dataset.avCol || '#ff1464';
+          renderBody();
+        });
+      });
+
+      body.querySelector('#fh4-prof-cancel')?.addEventListener('click', () => {
+        modal.classList.add('hidden');
+      });
+
+      body.querySelector('#fh4-prof-save')?.addEventListener('click', () => {
+        const clean = (draftName.trim() || 'APEX DRIVER').slice(0, 16);
+        this.career.profile.driverName = clean;
+        this.career.profile.avatarId = draftAvatar;
+        this.career.profile.avatarColor = draftColor;
+        this.career.save();
+        this.mp.setDriverName(clean);
+        this.refreshHeader();
+        modal.classList.add('hidden');
+        if (this.activeTab === 'online') this.renderActiveTab();
+      });
+    };
+
+    renderBody();
+    modal.classList.remove('hidden');
+  }
+
   public setTab(tab: HorizonTabId): void {
     this.activeTab = tab;
     this.navButtons.forEach((btn, id) => btn.classList.toggle('active', id === tab));
 
-    if (tab === 'home' || tab === 'events' || tab === 'online' || tab === 'festival') {
+    if (tab === 'home' || tab === 'events' || tab === 'online' || tab === 'festival' || tab === 'wiki') {
       this.callbacks.onCameraPreset('home');
     } else if (tab === 'garage' || tab === 'autoshow') {
       this.callbacks.onCameraPreset('garage');
@@ -232,9 +576,15 @@ export class HorizonUIController {
       if (el) el.textContent = val;
     };
     const season = this.settings.season || 'autumn';
-    setText('fh4-hdr-driver', this.mp.driverName.toUpperCase());
+    const displayName = (p.driverName || this.mp.driverName || 'APEX DRIVER').toUpperCase();
+    setText('fh4-hdr-driver', displayName);
     setText('fh4-hdr-lvl', `${p.prestige > 0 ? `★${p.prestige} ` : ''}LV ${p.level}`);
     setText('fh4-hdr-cr', `${p.credits.toLocaleString()} CR`);
+
+    const avHost = document.getElementById('fh4-hdr-avatar');
+    if (avHost) {
+      avHost.innerHTML = renderAvatarSvg(p.avatarId || 'helmet', p.avatarColor || '#ff1464', 30);
+    }
 
     const seasonEl = document.getElementById('fh4-hdr-season');
     if (seasonEl) {
@@ -258,7 +608,8 @@ export class HorizonUIController {
     else if (this.activeTab === 'upgrade') this._renderUpgradeWorkshop();
     else if (this.activeTab === 'festival') this._renderFestival();
     else if (this.activeTab === 'online') this._renderOnline();
-    else if (this.activeTab === 'settings') this._renderSettings();
+    else if (this.activeTab === 'wiki') this._renderWiki();
+    else if (this.activeTab === 'settings') this.renderSettingsInto(this.contentHost);
   }
 
   private _piBadgeHtml(piClass: PIClass, pi: number): string {
@@ -289,43 +640,49 @@ export class HorizonUIController {
             <span>${spec.powerHP} CV</span>
             <span>${spec.drivetrain}</span>
             <span>${spec.mass} KG</span>
+            <button class="fh4-rev-chip" id="home-forzavista-rev" title="Sgasa il motore e lampeggia i fari nel Pavilion">
+              ${uiIcon('rev', 13)}<span>SGASA / FARI</span>
+            </button>
           </div>
         </div>
 
         <div class="fh4-bento-minimal">
           <button class="fh4-mtile fh4-mtile-play" id="home-drive-ow">
-            <div class="fh4-mtile-ico">${uiIcon('play', 26)}</div>
+            <div class="fh4-mtile-ico">${uiIcon('play', 40)}</div>
             <div class="fh4-mtile-label">PLAY</div>
           </button>
 
           <button class="fh4-mtile fh4-mtile-online" id="home-drive-online">
-            <div class="fh4-mtile-ico">${uiIcon('online', 24)}</div>
+            <div class="fh4-mtile-ico">${uiIcon('online', 36)}</div>
             <div class="fh4-mtile-label">ONLINE${this.mp.isConnected ? ` <span class="fh4-mtile-pill">${this.mp.members.length}</span>` : ''}</div>
           </button>
 
           <button class="fh4-mtile fh4-mtile-gold" id="home-open-ws">
-            <div class="fh4-mtile-ico">${uiIcon('wheelspin', 24)}</div>
+            <div class="fh4-mtile-ico">${uiIcon('wheelspin', 36)}</div>
             <div class="fh4-mtile-label">WHEELSPIN${wsBadge ? ` <span class="fh4-mtile-pill">${wsBadge}</span>` : ''}</div>
           </button>
 
           <button class="fh4-mtile" id="home-open-events">
-            <div class="fh4-mtile-ico">${uiIcon('events', 22)}</div>
+            <div class="fh4-mtile-ico">${uiIcon('events', 34)}</div>
             <div class="fh4-mtile-label">EVENTI E CIRCUITI</div>
           </button>
 
           <button class="fh4-mtile" id="home-open-garage">
-            <div class="fh4-mtile-ico">${uiIcon('garage', 22)}</div>
+            <div class="fh4-mtile-ico">${uiIcon('garage', 36)}</div>
             <div class="fh4-mtile-label">GARAGE</div>
           </button>
 
           <button class="fh4-mtile" id="home-open-upgrade">
-            <div class="fh4-mtile-ico">${uiIcon('upgrade', 22)}</div>
+            <div class="fh4-mtile-ico">${uiIcon('upgrade', 34)}</div>
             <div class="fh4-mtile-label">UPGRADE</div>
           </button>
         </div>
       </div>
     `;
 
+    this.contentHost.querySelector('#home-forzavista-rev')?.addEventListener('click', () => {
+      this.callbacks.onShowroomRev?.();
+    });
     this.contentHost.querySelector('#home-drive-ow')?.addEventListener('click', () => {
       this.callbacks.onLaunchOpenWorld({ online: false });
     });
@@ -341,78 +698,175 @@ export class HorizonUIController {
   }
 
   private _renderEvents(): void {
-    const featuredEvents: Array<{ evId: string; badge: string; accent: string }> = [
-      { evId: 'drag_quarter', badge: 'DRAG 1/4 MIGLIO', accent: '#f97316' },
-      { evId: 'drag_half', badge: 'DRAG 1/2 MIGLIO', accent: '#ea580c' },
-      { evId: 'dz_port_park', badge: 'DRIFT ZONE', accent: '#ff1464' },
-      { evId: 'hillclimb_alpine', badge: 'SCALATA 12 TORNANTI', accent: '#22c55e' },
-      { evId: 'race_road_sprint', badge: 'ROAD SPRINT', accent: '#2563eb' },
-      { evId: 'race_street_scene', badge: 'STREET SCENE NOTTE', accent: '#a855f7' },
-      { evId: 'race_dirt_rally', badge: 'DIRT RALLY', accent: '#eab308' },
-      { evId: 'ds_airport', badge: 'SALTO PERICOLOSO', accent: '#ffb703' }
-    ];
+    const showOw = this.eventsFilter === 'all' || this.eventsFilter === 'ow';
+    const showGp = this.eventsFilter === 'all' || this.eventsFilter === 'gp';
 
-    const owCards = featuredEvents.map((f) => {
+    const owCards = showOw ? FEATURED_OW_EVENTS.map((f) => {
       const ev = this.network.events.find((e) => e.id === f.evId) as WorldEventDef | undefined;
       if (!ev) return '';
       const rec = this.career.profile.prStuntRecords[ev.id];
       const stars = rec ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars) : '☆☆☆';
+      const sel = this.selectedEventKey === `ow:${ev.id}`;
       return `
-        <button class="fh4-event-card" data-ow-ev="${ev.id}" style="--ev-accent:${f.accent}">
-          <div class="fh4-ev-top">
+        <button class="fh4-ev-photo-card ${sel ? 'selected' : ''}" data-sel-ev="ow:${ev.id}" style="--ev-accent:${f.accent}">
+          <div class="fh4-ev-photo-wrap">
+            <img src="${f.photo}" alt="${ev.name}" loading="lazy" />
             <span class="fh4-ev-badge" style="background:${f.accent}">${f.badge}</span>
-            <span class="fh4-ev-stars">${stars}</span>
+            <span class="fh4-ev-stars-pill">${stars}</span>
           </div>
-          <div class="fh4-ev-name">${ev.name}</div>
-          <div class="fh4-ev-sub">${ev.subtitle}</div>
-          <div class="fh4-ev-meta">Target 3★: ${ev.starTargets[2]} ${ev.unit}</div>
+          <div class="fh4-ev-card-foot">
+            <div class="fh4-ev-name">${ev.name}</div>
+            <div class="fh4-ev-sub">${f.location}</div>
+          </div>
         </button>
       `;
-    }).join('');
+    }).join('') : '';
 
-    const gpCards = TRACKS.map((tr) => `
-      <button class="fh4-event-card fh4-gp-card" data-gp-track="${tr.id}">
-        <div class="fh4-ev-top">
-          <span class="fh4-ev-badge" style="background:#334155">CIRCUITO GP</span>
-          <span class="fh4-ev-stars">${tr.badge}</span>
+    const gpCards = showGp ? TRACKS.map((tr) => {
+      const rich = GP_TRACK_RICH[tr.id] ?? GP_TRACK_RICH.monza;
+      const sel = this.selectedEventKey === `gp:${tr.id}`;
+      return `
+        <button class="fh4-ev-photo-card ${sel ? 'selected' : ''}" data-sel-ev="gp:${tr.id}" style="--ev-accent:#00d4ff">
+          <div class="fh4-ev-photo-wrap">
+            <img src="${rich.photo}" alt="${tr.name}" loading="lazy" />
+            <span class="fh4-ev-badge" style="background:#0284c7">CIRCUITO GP</span>
+            <span class="fh4-ev-stars-pill">${tr.badge}</span>
+          </div>
+          <div class="fh4-ev-card-foot">
+            <div class="fh4-ev-name">${tr.name}</div>
+            <div class="fh4-ev-sub">${tr.theme.toUpperCase()} · ${tr.laps} GIRI</div>
+          </div>
+        </button>
+      `;
+    }).join('') : '';
+
+    // Build Right-Side Detailed Event Inspector!
+    let inspectorHtml = '';
+    if (this.selectedEventKey.startsWith('ow:')) {
+      const evId = this.selectedEventKey.slice(3);
+      const rich = FEATURED_OW_EVENTS.find((f) => f.evId === evId) ?? FEATURED_OW_EVENTS[0];
+      const ev = this.network.events.find((e) => e.id === rich.evId) as WorldEventDef;
+      const rec = this.career.profile.prStuntRecords[ev.id];
+      const starsStr = rec ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars) : '☆☆☆';
+      const heroSrc = rich.gallery[this.selectedEventPhotoIdx % rich.gallery.length] || rich.photo;
+
+      inspectorHtml = `
+        <div class="fh4-ev-hero">
+          <img src="${heroSrc}" alt="${ev.name}" id="ev-insp-hero-img" />
+          <div class="fh4-ev-hero-grad">
+            <span class="fh4-ev-badge" style="background:${rich.accent}">${rich.badge}</span>
+            <span class="fh4-ev-stars-pill">${starsStr}</span>
+          </div>
         </div>
-        <div class="fh4-ev-name">${tr.name}</div>
-        <div class="fh4-ev-sub">${tr.theme.toUpperCase()} · ${tr.laps} GIRI</div>
-      </button>
-    `).join('');
+        <div class="fh4-ev-gallery-strip">
+          ${rich.gallery.map((gSrc, idx) => `
+            <button class="fh4-ev-gal-thumb ${idx === this.selectedEventPhotoIdx % rich.gallery.length ? 'active' : ''}" data-gal-idx="${idx}">
+              <img src="${gSrc}" alt="Foto ${idx + 1}" />
+            </button>
+          `).join('')}
+        </div>
+        <div class="fh4-ev-insp-body">
+          <div class="fh4-kicker">${rich.location}</div>
+          <h3>${ev.name}</h3>
+          <p class="fh4-ev-desc">${rich.routeDesc}</p>
+
+          <div class="fh4-ev-rule-box">
+            <strong>COME SI VINCE &amp; STRATEGIA</strong>
+            <p>${rich.howToWin}</p>
+          </div>
+
+          <div class="fh4-ev-targets-grid">
+            <div class="fh4-ev-target-pill"><span>★ 1 STELLA</span><strong>${ev.starTargets[0]} ${ev.unit}</strong></div>
+            <div class="fh4-ev-target-pill"><span>★★ 2 STELLE</span><strong>${ev.starTargets[1]} ${ev.unit}</strong></div>
+            <div class="fh4-ev-target-pill gold"><span>★★★ 3 STELLE</span><strong>${ev.starTargets[2]} ${ev.unit}</strong></div>
+          </div>
+
+          <div class="fh4-ev-record-line">
+            <span>TUO RECORD: <strong>${rec ? `${rec.best} ${ev.unit}` : 'NESSUNO'}</strong></span>
+            <span>PREMIO 3★: <strong style="color:#ffb703">+35.000 CR · +1.800 XP</strong></span>
+          </div>
+
+          <button class="fh4-btn-primary fh4-ev-launch-cta" id="ev-insp-launch-ow" data-ow-ev="${ev.id}">
+            ${uiIcon('play', 16)} AVVIA EVENTO IN HORIZON VALLEY
+          </button>
+        </div>
+      `;
+    } else {
+      const trId = this.selectedEventKey.slice(3);
+      const tr = TRACKS.find((t) => t.id === trId) ?? TRACKS[0];
+      const rich = GP_TRACK_RICH[tr.id] ?? GP_TRACK_RICH.monza;
+      const heroSrc = rich.gallery[this.selectedEventPhotoIdx % rich.gallery.length] || rich.photo;
+
+      inspectorHtml = `
+        <div class="fh4-ev-hero">
+          <img src="${heroSrc}" alt="${tr.name}" id="ev-insp-hero-img" />
+          <div class="fh4-ev-hero-grad">
+            <span class="fh4-ev-badge" style="background:#0284c7">CIRCUITO GP · ${tr.laps} GIRI</span>
+            <span class="fh4-ev-stars-pill">${tr.badge}</span>
+          </div>
+        </div>
+        <div class="fh4-ev-gallery-strip">
+          ${rich.gallery.map((gSrc, idx) => `
+            <button class="fh4-ev-gal-thumb ${idx === this.selectedEventPhotoIdx % rich.gallery.length ? 'active' : ''}" data-gal-idx="${idx}">
+              <img src="${gSrc}" alt="Foto ${idx + 1}" />
+            </button>
+          `).join('')}
+        </div>
+        <div class="fh4-ev-insp-body">
+          <div class="fh4-kicker">CIRCUITO CHIUSO · ${tr.theme.toUpperCase()}</div>
+          <h3>${tr.name}</h3>
+          <p class="fh4-ev-desc">${rich.desc}</p>
+          <div class="fh4-ev-rule-box">
+            <strong>CONSIGLIO PILOTA</strong>
+            <p>${rich.tip}</p>
+          </div>
+
+          <div class="fh4-field-label" style="margin-top:10px">SCEGLI MODALITÀ DI GARA</div>
+          <div class="fh4-gp-mode-grid">
+            ${GP_MODES.map((m) => `
+              <button class="fh4-gp-mode-btn ${this.selectedGpMode === m.id ? 'active' : ''}" data-gp-mode="${m.id}">
+                <strong>${m.name}</strong>
+                <span>${m.sub}</span>
+              </button>
+            `).join('')}
+          </div>
+
+          <button class="fh4-btn-primary fh4-ev-launch-cta" id="ev-insp-launch-gp" data-gp-track="${tr.id}">
+            ${uiIcon('play', 16)} CORRI SU ${tr.name.toUpperCase()}
+          </button>
+        </div>
+      `;
+    }
 
     this.contentHost.innerHTML = `
-      <div class="fh4-panel-scroll">
-        <div class="fh4-section-header">
-          <div>
-            <div class="fh4-kicker">HORIZON VALLEY · ZERO CARICAMENTI</div>
-            <h2>EVENTI OPEN WORLD & PR STUNT</h2>
+      <div class="fh4-events-split">
+        <div class="fh4-events-list-col">
+          <div class="fh4-events-toolbar">
+            <div class="fh4-filter-bar">
+              <button class="fh4-chip ${this.eventsFilter === 'all' ? 'active' : ''}" data-evf="all">TUTTI</button>
+              <button class="fh4-chip ${this.eventsFilter === 'ow' ? 'active' : ''}" data-evf="ow">OPEN WORLD &amp; STUNT</button>
+              <button class="fh4-chip ${this.eventsFilter === 'gp' ? 'active' : ''}" data-evf="gp">CIRCUITI GP</button>
+            </div>
+            <div class="fh4-inline-actions">
+              <button class="fh4-btn-primary" id="ev-freeroam-solo">${uiIcon('play', 14)} FREE ROAM</button>
+              <button class="fh4-btn-cyan" id="ev-freeroam-online">${uiIcon('online', 14)} ONLINE</button>
+            </div>
           </div>
-          <div class="fh4-inline-actions">
-            <button class="fh4-btn-primary" id="ev-freeroam-solo">FREE ROAM SOLO</button>
-            <button class="fh4-btn-cyan" id="ev-freeroam-online">HORIZON LIFE ONLINE</button>
-          </div>
-        </div>
-        <div class="fh4-card-grid">${owCards}</div>
 
-        <div class="fh4-section-header" style="margin-top:26px">
-          <div>
-            <div class="fh4-kicker">CAMPIONATO & ARCADE SU CIRCUITO CHIUSO</div>
-            <h2>CIRCUITI GP CLASSICI</h2>
-          </div>
-          <div class="fh4-mode-pills">
-            <select id="ev-gp-mode-sel" class="fh4-select">
-              <option value="quick_race">Gara Veloce GP (10 Auto)</option>
-              <option value="time_attack">Time Attack / Giro Secco</option>
-              <option value="knockout">Eliminazione (Knockout)</option>
-              <option value="cops_robbers">Guardie e Ladri</option>
-              <option value="infection">Infezione Virus</option>
-            </select>
-          </div>
+          ${showOw ? `<div class="fh4-kicker" style="margin:6px 0 8px">EVENTI OPEN WORLD · CLICCA PER DETTAGLI &amp; FOTO</div><div class="fh4-ev-photo-grid">${owCards}</div>` : ''}
+          ${showGp ? `<div class="fh4-kicker" style="margin:18px 0 8px">CIRCUITI GP CLASSICI · CLICCA PER MODALITÀ &amp; INFO</div><div class="fh4-ev-photo-grid">${gpCards}</div>` : ''}
         </div>
-        <div class="fh4-card-grid">${gpCards}</div>
+
+        <aside class="fh4-event-inspector">${inspectorHtml}</aside>
       </div>
     `;
+
+    this.contentHost.querySelectorAll<HTMLButtonElement>('[data-evf]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.eventsFilter = (btn.dataset.evf as 'all' | 'ow' | 'gp') || 'all';
+        this.renderActiveTab();
+      });
+    });
 
     this.contentHost.querySelector('#ev-freeroam-solo')?.addEventListener('click', () => {
       this.callbacks.onLaunchOpenWorld({ online: false });
@@ -420,17 +874,37 @@ export class HorizonUIController {
     this.contentHost.querySelector('#ev-freeroam-online')?.addEventListener('click', () => {
       this.callbacks.onLaunchOpenWorld({ online: true });
     });
-    this.contentHost.querySelectorAll<HTMLButtonElement>('[data-ow-ev]').forEach((btn) => {
+
+    this.contentHost.querySelectorAll<HTMLButtonElement>('[data-sel-ev]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.callbacks.onLaunchOpenWorld({ online: this.mp.isConnected, eventId: btn.dataset.owEv });
+        this.selectedEventKey = btn.dataset.selEv || 'ow:drag_quarter';
+        this.selectedEventPhotoIdx = 0;
+        this.renderActiveTab();
       });
     });
-    this.contentHost.querySelectorAll<HTMLButtonElement>('[data-gp-track]').forEach((btn) => {
+
+    this.contentHost.querySelectorAll<HTMLButtonElement>('[data-gal-idx]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const modeSel = document.getElementById('ev-gp-mode-sel') as HTMLSelectElement | null;
-        const mode = (modeSel?.value as GameMode) || 'quick_race';
-        this.callbacks.onLaunchClassicCircuit(btn.dataset.gpTrack || 'monza', mode);
+        this.selectedEventPhotoIdx = Number(btn.dataset.galIdx || 0);
+        this.renderActiveTab();
       });
+    });
+
+    this.contentHost.querySelectorAll<HTMLButtonElement>('[data-gp-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedGpMode = (btn.dataset.gpMode as GameMode) || 'quick_race';
+        this.renderActiveTab();
+      });
+    });
+
+    this.contentHost.querySelector<HTMLButtonElement>('#ev-insp-launch-ow')?.addEventListener('click', (e) => {
+      const evId = (e.currentTarget as HTMLButtonElement).dataset.owEv;
+      this.callbacks.onLaunchOpenWorld({ online: this.mp.isConnected, eventId: evId });
+    });
+
+    this.contentHost.querySelector<HTMLButtonElement>('#ev-insp-launch-gp')?.addEventListener('click', (e) => {
+      const trackId = (e.currentTarget as HTMLButtonElement).dataset.gpTrack || 'monza';
+      this.callbacks.onLaunchClassicCircuit(trackId, this.selectedGpMode);
     });
   }
 
@@ -477,11 +951,16 @@ export class HorizonUIController {
       const owned = this.career.isCarOwned(t.id);
       const sel = t.id === this.selectedCarId;
       const isF1Car = !t.vehicleModelId || t.vehicleModelId === 'f1_gp';
+      const statusText = owned
+        ? (favSet.has(t.id) ? '★' : 'IN GARAGE')
+        : m.unlockSource === 'wheelspin'
+          ? 'ESCLUSIVA WS'
+          : `${m.priceCR.toLocaleString()} CR`;
       return `
-        <button class="fh4-car-tile ${sel ? 'selected' : ''} ${owned ? 'owned' : 'locked'}" data-car-id="${t.id}">
+        <button class="fh4-car-tile ${sel ? 'selected' : ''} ${owned ? 'owned' : 'locked'} ${!owned && m.unlockSource === 'wheelspin' ? 'ws-exclusive' : ''}" data-car-id="${t.id}">
           <div class="fh4-car-tile-top">
             ${this._piBadgeHtml(sp.piClass, sp.pi)}
-            <span class="fh4-car-status">${owned ? (favSet.has(t.id) ? '★' : 'IN GARAGE') : (m.priceCR.toLocaleString() + ' CR')}</span>
+            <span class="fh4-car-status">${statusText}</span>
           </div>
           <div class="fh4-car-thumb-box" style="--car-accent:${t.primaryColor}">
             <img class="fh4-car-thumb-img" src="${getCarThumbUrl(t.id)}" alt="${t.shortName}" loading="lazy"
@@ -497,7 +976,7 @@ export class HorizonUIController {
     this.contentHost.innerHTML = `
       <div class="fh4-garage-layout">
         <div class="fh4-car-inspector fh4-car-inspector-right">
-          <div class="fh4-kicker">${mode === 'garage' ? 'GARAGE' : 'AUTOSHOW'} · ${meta.rarity.toUpperCase()}</div>
+          <div class="fh4-kicker">${mode === 'garage' ? 'GARAGE' : 'AUTOSHOW'} · ${meta.rarity.toUpperCase()}${isWheelOnly ? ' · DROP ESCLUSIVO' : ''}</div>
           <div class="fh4-home-car-row">
             <h2>${activeTeam.name}</h2>
             ${this._piBadgeHtml(spec.piClass, spec.pi)}
@@ -521,12 +1000,14 @@ export class HorizonUIController {
               <button class="fh4-btn-primary" id="car-act-drive">${uiIcon('play', 14)} GUIDA</button>
               <button class="fh4-btn-secondary" id="car-act-upgrade">${uiIcon('upgrade', 14)} UPGRADE</button>
               <button class="fh4-btn-ghost" id="car-act-fav">${isFav ? '★' : '☆'}</button>
+            ` : isWheelOnly ? `
+              <div class="fh4-unlock-hint fh4-ws-exclusive-box">
+                ${uiIcon('lock', 14)} <strong>HYPERCAR ESCLUSIVA WHEELSPIN:</strong> non acquistabile con crediti — si sblocca solo droppandola dalla Fortune Wheelspin o Super Wheelspin!
+              </div>
+              <button class="fh4-btn-gold" id="car-act-open-ws">${uiIcon('wheelspin', 15)} VAI A FORTUNE WHEELSPIN</button>
             ` : isBarnOnly ? `
               <div class="fh4-unlock-hint">Tesoro nascosto in Horizon Valley o restauro diretto:</div>
               <button class="fh4-btn-gold" id="car-act-buy" ${this.career.profile.credits < meta.priceCR ? 'disabled' : ''}>RESTAURA (${meta.priceCR.toLocaleString()} CR)</button>
-            ` : isWheelOnly ? `
-              <div class="fh4-unlock-hint">Esclusiva Wheelspin o acquisto diretto:</div>
-              <button class="fh4-btn-gold" id="car-act-buy" ${this.career.profile.credits < meta.priceCR ? 'disabled' : ''}>ACQUISTA (${meta.priceCR.toLocaleString()} CR)</button>
             ` : `
               <button class="fh4-btn-gold" id="car-act-buy" ${this.career.profile.credits < meta.priceCR ? 'disabled' : ''}>
                 ACQUISTA (${meta.priceCR.toLocaleString()} CR)
@@ -538,7 +1019,7 @@ export class HorizonUIController {
         <div class="fh4-car-strip-dock">
           <div class="fh4-filter-bar">
             <button class="fh4-chip ${this.garageFilter === 'all' ? 'active' : ''}" data-gf="all">TUTTE (${list.length})</button>
-            <button class="fh4-chip ${this.garageFilter === 'road' ? 'active' : ''}" data-gf="road">STRADALI & JDM</button>
+            <button class="fh4-chip ${this.garageFilter === 'road' ? 'active' : ''}" data-gf="road">STRADALI &amp; JDM</button>
             <button class="fh4-chip ${this.garageFilter === 'f1' ? 'active' : ''}" data-gf="f1">FORMULA 1</button>
             <button class="fh4-chip ${this.garageFilter === 'fav' ? 'active' : ''}" data-gf="fav">PREFERITE ★</button>
           </div>
@@ -579,6 +1060,11 @@ export class HorizonUIController {
       this.setTab('upgrade');
     });
 
+    this.contentHost.querySelector('#car-act-open-ws')?.addEventListener('click', () => {
+      const wsMode = this.career.profile.superWheelspins > 0 ? 'super' : 'single';
+      this.callbacks.onOpenWheelspin(wsMode);
+    });
+
     this.contentHost.querySelector('#car-act-fav')?.addEventListener('click', () => {
       const idx = this.career.profile.favoriteCarIds.indexOf(activeTeam.id);
       if (idx >= 0) this.career.profile.favoriteCarIds.splice(idx, 1);
@@ -610,10 +1096,10 @@ export class HorizonUIController {
       const nextWgt = UPGRADE_CATALOG.weight[upg.weightLevel + 1];
       const nextAero = UPGRADE_CATALOG.aero[upg.aeroLevel + 1];
 
-      const row = (label: string, curName: string, nextBtnHtml: string) => `
+      const row = (label: string, curName: string, nextBtnHtml: string, visBadge = '') => `
         <div class="fh4-upg-row">
           <div>
-            <div class="fh4-upg-name">${label}</div>
+            <div class="fh4-upg-name">${label} ${visBadge}</div>
             <div class="fh4-upg-tier">${curName}</div>
           </div>
           <div class="fh4-upg-right">${nextBtnHtml}</div>
@@ -627,6 +1113,17 @@ export class HorizonUIController {
         return diff >= 0 ? `+${diff} PI` : `${diff} PI`;
       };
 
+      const aeroVisDesc = upg.aeroLevel === 0
+        ? 'Originale → St.1 Splitter + Minigonne · St.2 Alettone GT3 3D'
+        : upg.aeroLevel === 1
+          ? 'Splitter + Minigonne + Diffusore 3D → St.2 Alettone GT3 Carbonio'
+          : 'KIT COMPLETO 3D: Alettone Carbonio GT3 + Splitter + Canards';
+      const exhVisDesc = upg.exhaustLevel === 0
+        ? 'Originale → St.1 Doppio Titanio 3D · St.2 Quad Titanio Blu'
+        : upg.exhaustLevel === 1
+          ? 'Doppio Scarico Titanio 3D → St.2 Quad Scarico Titanio Blu'
+          : 'QUAD SCARICO TITANIO BRUCIATO 3D + ANTI-LAG';
+
       bodyHtml = `
         <div class="fh4-upg-presets">
           <button class="fh4-chip" data-preset="drift">BUILD DRIFT</button>
@@ -636,6 +1133,22 @@ export class HorizonUIController {
         </div>
         <div class="fh4-upg-list">
           ${row(
+            'Aerodinamica & Spoiler 3D',
+            aeroVisDesc,
+            nextAero
+              ? `<button class="fh4-btn-gold" data-upg="aero" ${this.career.profile.credits < nextAero.cost ? 'disabled' : ''}>${deltaTag((u) => u.aeroLevel++)} · ${nextAero.cost.toLocaleString()} CR</button>`
+              : `<span class="fh4-max-badge">MAX 3D</span>`,
+            '<span class="fh4-vis3d-tag">VISIBILE 3D</span>'
+          )}
+          ${row(
+            'Scarico Titanio & Anti-Lag',
+            exhVisDesc,
+            nextExh
+              ? `<button class="fh4-btn-gold" data-upg="exhaust" ${this.career.profile.credits < nextExh.cost ? 'disabled' : ''}>${deltaTag((u) => u.exhaustLevel++)} · ${nextExh.cost.toLocaleString()} CR</button>`
+              : `<span class="fh4-max-badge">MAX 3D</span>`,
+            '<span class="fh4-vis3d-tag">VISIBILE 3D</span>'
+          )}
+          ${row(
             'Motore & ECU',
             UPGRADE_CATALOG.engine[upg.engineLevel].name,
             nextEng
@@ -643,17 +1156,10 @@ export class HorizonUIController {
               : `<span class="fh4-max-badge">MAX</span>`
           )}
           ${row(
-            'Scarico & Anti-Lag',
-            UPGRADE_CATALOG.exhaust[upg.exhaustLevel].name,
-            nextExh
-              ? `<button class="fh4-btn-gold" data-upg="exhaust" ${this.career.profile.credits < nextExh.cost ? 'disabled' : ''}>${deltaTag((u) => u.exhaustLevel++)} · ${nextExh.cost.toLocaleString()} CR</button>`
-              : `<span class="fh4-max-badge">MAX</span>`
-          )}
-          ${row(
             'Sovralimentazione',
             UPGRADE_CATALOG.turbo.find((t) => t.type === upg.turboType)?.name || 'Stock',
             `<div class="fh4-seg-group">${UPGRADE_CATALOG.turbo.map((t) => `
-              <button class="fh4-seg-btn ${upg.turboType === t.type ? 'active' : ''}" data-turbo="${t.type}">${t.type === 'none' ? 'NA' : t.type.toUpperCase()}</button>
+              <button class="fh4-seg-btn ${upg.turboType === t.type ? 'active' : ''}" data-turbo="${t.type}">${t.type === 'none' ? 'NA' : t.type === 'supercharger' ? 'S/C' : t.type.toUpperCase()}</button>
             `).join('')}</div>`
           )}
           ${row(
@@ -689,13 +1195,6 @@ export class HorizonUIController {
             UPGRADE_CATALOG.weight[upg.weightLevel].name,
             nextWgt
               ? `<button class="fh4-btn-gold" data-upg="weight" ${this.career.profile.credits < nextWgt.cost ? 'disabled' : ''}>${deltaTag((u) => u.weightLevel++)} · ${nextWgt.cost.toLocaleString()} CR</button>`
-              : `<span class="fh4-max-badge">MAX</span>`
-          )}
-          ${row(
-            'Aerodinamica Forza GT',
-            UPGRADE_CATALOG.aero[upg.aeroLevel].name,
-            nextAero
-              ? `<button class="fh4-btn-gold" data-upg="aero" ${this.career.profile.credits < nextAero.cost ? 'disabled' : ''}>${deltaTag((u) => u.aeroLevel++)} · ${nextAero.cost.toLocaleString()} CR</button>`
               : `<span class="fh4-max-badge">MAX</span>`
           )}
         </div>
@@ -764,8 +1263,8 @@ export class HorizonUIController {
             ${this._piBadgeHtml(spec.piClass, spec.pi)}
           </div>
           <div class="fh4-subtabs">
-            <button class="fh4-chip ${this.upgradeSubTab === 'mech' ? 'active' : ''}" data-usub="mech">MECCANICA</button>
-            <button class="fh4-chip ${this.upgradeSubTab === 'visual' ? 'active' : ''}" data-usub="visual">VERNICE & TARGA</button>
+            <button class="fh4-chip ${this.upgradeSubTab === 'mech' ? 'active' : ''}" data-usub="mech">MECCANICA &amp; AERO 3D</button>
+            <button class="fh4-chip ${this.upgradeSubTab === 'visual' ? 'active' : ''}" data-usub="visual">VERNICE &amp; TARGA</button>
             <button class="fh4-chip ${this.upgradeSubTab === 'mastery' ? 'active' : ''}" data-usub="mastery">MAESTRIA (${this.career.profile.skillPoints} SP)</button>
           </div>
           ${bodyHtml}
@@ -784,12 +1283,15 @@ export class HorizonUIController {
     this.contentHost.querySelectorAll<HTMLButtonElement>('[data-upg]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const k = btn.dataset.upg;
+        let rebuildVisual = false;
         if (k === 'engine') {
           const nxt = UPGRADE_CATALOG.engine[upg.engineLevel + 1];
           if (nxt) this.career.applyUpgradePurchase(team.id, nxt.cost, (u) => { u.engineLevel++; });
         } else if (k === 'exhaust') {
           const nxt = UPGRADE_CATALOG.exhaust[upg.exhaustLevel + 1];
-          if (nxt) this.career.applyUpgradePurchase(team.id, nxt.cost, (u) => { u.exhaustLevel++; });
+          if (nxt && this.career.applyUpgradePurchase(team.id, nxt.cost, (u) => { u.exhaustLevel++; }).ok) {
+            rebuildVisual = true;
+          }
         } else if (k === 'brakes') {
           const nxt = UPGRADE_CATALOG.brakes[upg.brakesLevel + 1];
           if (nxt) this.career.applyUpgradePurchase(team.id, nxt.cost, (u) => { u.brakesLevel++; });
@@ -798,7 +1300,13 @@ export class HorizonUIController {
           if (nxt) this.career.applyUpgradePurchase(team.id, nxt.cost, (u) => { u.weightLevel++; });
         } else if (k === 'aero') {
           const nxt = UPGRADE_CATALOG.aero[upg.aeroLevel + 1];
-          if (nxt) this.career.applyUpgradePurchase(team.id, nxt.cost, (u) => { u.aeroLevel++; });
+          if (nxt && this.career.applyUpgradePurchase(team.id, nxt.cost, (u) => { u.aeroLevel++; }).ok) {
+            rebuildVisual = true;
+          }
+        }
+        if (rebuildVisual) {
+          this.callbacks.onSelectCarPreview(team);
+          this.callbacks.onCameraPreset('upgrade');
         }
         this.renderActiveTab();
       });
@@ -852,12 +1360,15 @@ export class HorizonUIController {
         this.career.applyUpgradePurchase(team.id, cost, (u) => {
           if (p === 'drift') {
             u.engineLevel = Math.max(u.engineLevel, 2) as 0 | 1 | 2 | 3;
+            u.exhaustLevel = Math.max(u.exhaustLevel, 1) as 0 | 1 | 2;
+            u.aeroLevel = Math.max(u.aeroLevel, 1) as 0 | 1 | 2;
             u.turboType = 'single';
             u.tires = 'drift';
             u.suspension = 'drift';
             u.drivetrain = 'RWD';
           } else if (p === 'drag') {
             u.engineLevel = 3;
+            u.exhaustLevel = 2;
             u.turboType = 'twin';
             u.tires = 'slick';
             u.drivetrain = 'AWD';
@@ -965,7 +1476,7 @@ export class HorizonUIController {
         <div class="fh4-section-header">
           <div>
             <div class="fh4-kicker">STAGIONE ATTIVA: ${SEASON_LABELS[season]} · PUNTI FORZATHON: ${p.forzathonPoints} FP</div>
-            <h2>FESTIVAL PLAYLIST & FORZATHON SHOP</h2>
+            <h2>FESTIVAL PLAYLIST &amp; FORZATHON SHOP</h2>
           </div>
         </div>
         <div class="fh4-card-grid">${tasksHtml}</div>
@@ -984,7 +1495,7 @@ export class HorizonUIController {
           </div>
           <div class="fh4-playlist-card">
             <strong>SUPER WHEELSPIN (3 RULLI)</strong>
-            <p class="fh4-muted">3 premi contemporanei con alte probabilità di Auto Leggendarie.</p>
+            <p class="fh4-muted">3 premi contemporanei con alte probabilità di Auto Leggendarie (incl. Jesko!).</p>
             <button class="fh4-btn-gold" data-fp-buy="super_wheelspin" ${p.forzathonPoints < 200 ? 'disabled' : ''}>ACQUISTA (200 FP)</button>
           </div>
           <div class="fh4-playlist-card">
@@ -1029,7 +1540,7 @@ export class HorizonUIController {
         <div class="fh4-section-header">
           <div>
             <div class="fh4-kicker">WEBRTC P2P + MULTI-TAB SYNC · FINO A 10 GIOCATORI</div>
-            <h2>HORIZON LIFE & CONVOY MULTIPLAYER</h2>
+            <h2>HORIZON LIFE &amp; CONVOY MULTIPLAYER</h2>
           </div>
         </div>
 
@@ -1037,10 +1548,10 @@ export class HorizonUIController {
           <div class="fh4-online-card">
             <div class="fh4-kicker">OPEN WORLD IN TEMPO REALE</div>
             <h3>GUIDA CON ALTRI GIOCATORI IN HORIZON VALLEY</h3>
-            <p class="fh4-muted">Unisciti alla sessione pubblica Horizon Life o crea un Convoy privato con i tuoi amici. Tutti guidano insieme nella mappa 3.2×3.2 km con targhette 3D PI, sfide Testa a Testa [X], Drag sincronizzati e Clacson [T]!</p>
+            <p class="fh4-muted">Unisciti alla sessione pubblica Horizon Life o crea un Convoy privato con i tuoi amici. Tutti guidano insieme nella mappa 3.2×3.2 km con targhette 3D PI, sfide Testa a Testa [X], Quick-Chat [1-4], Drag sincronizzati e Clacson [T]!</p>
 
             <div class="fh4-inline-row" style="margin:12px 0">
-              <input type="text" id="mp-driver-name" class="fh4-input" value="${this.mp.driverName}" maxlength="16" placeholder="Nome Pilota">
+              <input type="text" id="mp-driver-name" class="fh4-input" value="${this.career.profile.driverName || this.mp.driverName}" maxlength="16" placeholder="Nome Pilota">
               <button class="fh4-btn-secondary" id="mp-save-name">SALVA NOME</button>
             </div>
 
@@ -1080,8 +1591,11 @@ export class HorizonUIController {
 
     this.contentHost.querySelector('#mp-save-name')?.addEventListener('click', () => {
       const inp = document.getElementById('mp-driver-name') as HTMLInputElement | null;
-      if (inp?.value) {
-        this.mp.setDriverName(inp.value);
+      if (inp?.value.trim()) {
+        const clean = inp.value.trim().slice(0, 16);
+        this.career.profile.driverName = clean;
+        this.career.save();
+        this.mp.setDriverName(clean);
         this.refreshHeader();
       }
     });
@@ -1129,11 +1643,114 @@ export class HorizonUIController {
     });
   }
 
-  private _renderSettings(): void {
+  private _renderWiki(): void {
+    const categories: WikiCategory[] = [HORIZON_WIKI_CATEGORY, ...TRANSLATIONS.it.wikiCategories];
+    const activeCat = categories[this.wikiCatIdx] ?? categories[0];
+
+    this.contentHost.innerHTML = `
+      <div class="fh4-panel-scroll fh4-wiki-shell">
+        <div class="fh4-section-header">
+          <div>
+            <div class="fh4-kicker">${uiIcon('wiki', 13)} ENCICLOPEDIA MOTORSPORT &amp; HORIZON ACADEMY</div>
+            <h2>WIKI COMPLETA DI GUIDA, FISICA &amp; TUNING</h2>
+          </div>
+        </div>
+
+        <div class="fh4-filter-bar" style="margin-bottom:16px">
+          ${categories.map((cat, idx) => `
+            <button class="fh4-chip ${idx === this.wikiCatIdx ? 'active' : ''}" data-wcat="${idx}">${cat.tabLabel}</button>
+          `).join('')}
+        </div>
+
+        <div class="fh4-wiki-grid">
+          ${activeCat.articles.map((art) => `
+            <article class="fh4-wiki-card">
+              <div class="fh4-wiki-badge" style="background:${art.badgeColor}">${art.badge}</div>
+              <h3>${art.title}</h3>
+              <div class="fh4-wiki-sub">${art.subtitle}</div>
+              ${art.svgDiagram ? `<div class="fh4-wiki-diagram">${art.svgDiagram}</div>` : ''}
+              <p class="fh4-wiki-body">${art.body}</p>
+              <div class="fh4-wiki-tip"><strong>PRO TIP:</strong> ${art.proTip}</div>
+            </article>
+          `).join('')}
+        </div>
+      </div>
+    `;
+
+    this.contentHost.querySelectorAll<HTMLButtonElement>('[data-wcat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.wikiCatIdx = Number(btn.dataset.wcat || 0);
+        this.renderActiveTab();
+      });
+    });
+  }
+
+  private _renderInteractiveKeyboardHtml(): string {
+    const allKeys = KEYBOARD_ROWS.flat();
+    const activeDef = allKeys.find((k) => k.code === this.selectedKeyCode) ?? allKeys.find((k) => k.code === 'W')!;
+    const groupLabel = activeDef.group === 'drive'
+      ? 'GUIDA'
+      : activeDef.group === 'action'
+        ? 'AZIONE & DRIFT'
+        : activeDef.group === 'view'
+          ? 'MAPPA, FOTO & HUD'
+          : activeDef.group === 'social'
+            ? 'CONVOY & RADIO'
+            : 'NON ASSEGNATO';
+
+    return `
+      <div class="fh4-kb-shell">
+        <div class="fh4-kb-inspector" id="fh4-kb-inspector">
+          <div class="fh4-kb-insp-key">${activeDef.label}</div>
+          <div>
+            <div class="fh4-kicker">${groupLabel}</div>
+            <strong>${activeDef.title || 'Tasto Libero'}</strong>
+            <div class="fh4-muted">${activeDef.desc || 'Passa il mouse o clicca su un tasto evidenziato nella tastiera qui sotto per vedere la sua funzione esatta.'}</div>
+          </div>
+        </div>
+
+        <div class="fh4-kb-legend">
+          <span><i class="dot drive"></i> Guida</span>
+          <span><i class="dot action"></i> Drift / Azioni</span>
+          <span><i class="dot view"></i> Mappa / Foto / Telemetria</span>
+          <span><i class="dot social"></i> Convoy / Radio</span>
+        </div>
+
+        <div class="fh4-kb-board">
+          ${KEYBOARD_ROWS.map((row) => `
+            <div class="fh4-kb-row">
+              ${row.map((k) => `
+                <button type="button"
+                  class="fh4-kb-key ${k.group ? `bound grp-${k.group}` : 'unbound'} ${k.code === this.selectedKeyCode ? 'selected' : ''}"
+                  style="flex:${k.w ?? 1}"
+                  data-kb-code="${k.code}">
+                  <span class="kb-lbl">${k.label}</span>
+                  ${k.title ? `<span class="kb-dot"></span>` : ''}
+                </button>
+              `).join('')}
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  /**
+   * Renders the full Settings experience into any container — used both by the
+   * main menu OPZIONI tab AND by the live In-Game Pause Settings modal!
+   */
+  public renderSettingsInto(host: HTMLElement, onAfterChange?: () => void): void {
     const s = this.settings;
     const bonusObj = computeDifficultyCreditBonus(s);
     const qCfg = QUALITY_CONFIG[s.quality];
     const season = s.season || 'autumn';
+    const shadowVal = s.shadowQuality || (qCfg.shadows ? String(qCfg.shadowMapSize) : 'off');
+    const reflVal = s.reflectionQuality || (s.quality === 'ultra' ? 'ultra' : s.quality === 'high' ? 'high' : s.quality === 'medium' ? 'low' : 'off');
+    const vegVal = s.vegetationDensity || (s.quality === 'ultra' ? 'high' : s.quality === 'high' ? 'medium' : 'low');
+    const resScale = s.resolutionScale ?? 100;
+    const bloomVal = s.bloomIntensity ?? 100;
+    const expVal = s.exposure ?? 106;
+    const camShakeOn = (s.cameraShakeIntensity ?? 0) > 0;
 
     let rightHtml = '';
     if (this.settingsCat === 'graphics') {
@@ -1152,22 +1769,69 @@ export class HorizonUIController {
         <div class="fh4-set-banner">
           <div>
             <strong>PRESET ATTIVO: ${qCfg.label.toUpperCase()}</strong>
-            <div class="fh4-muted">DPR max ${this.gpuInfo.isSoftware ? '0.80x (CPU)' : `${qCfg.maxDpr}x`} · Ombre ${!this.gpuInfo.isSoftware && qCfg.shadows ? qCfg.shadowMapSize + 'px PCF' : 'OFF'} · ${fxDesc}</div>
+            <div class="fh4-muted">Scala ${resScale}% · Ombre ${shadowVal.toUpperCase()} · Riflessi ${reflVal.toUpperCase()} · ${fxDesc}</div>
             <div class="fh4-gpu-chip-row">
               <span class="fh4-gpu-pill ${this.gpuInfo.isSoftware ? 'warn' : ''}">${gpuLabel}</span>
-              <span class="fh4-menu-fps-pill" id="fh4-set-live-fps">${this.liveFpsText}</span>
+              <span class="fh4-menu-fps-pill fh4-live-fps-sync">${this.liveFpsText}</span>
             </div>
           </div>
           <span class="fh4-fps-badge">${this.gpuInfo.isSoftware ? 'MODALITÀ CPU SAFE' : s.quality === 'low' ? 'MAX FPS' : s.quality === 'ultra' ? 'FH6 ULTRA' : '90+ FPS'}</span>
         </div>
 
         <div class="fh4-set-row">
-          <div><strong>Qualità Grafica</strong><div class="fh4-muted">Ultra FH6: Linear HDR Bloom, Sun God-Rays, pozzanghere speculari, erba &amp; felci 3D, MSAA 2x (60+ FPS RTX)</div></div>
+          <div><strong>Preset Qualità Generale</strong><div class="fh4-muted">Imposta velocemente tutti i parametri grafici</div></div>
           <div class="fh4-seg-group">
             ${(['low', 'medium', 'high', 'ultra'] as QualityPreset[]).map((q) => `
               <button class="fh4-seg-btn ${s.quality === q ? 'active' : ''}" data-set="quality" data-val="${q}">${q.toUpperCase()}</button>
             `).join('')}
           </div>
+        </div>
+
+        <div class="fh4-set-row">
+          <div><strong>Risoluzione Ombre Dinamiche</strong><div class="fh4-muted">Controllo dettagliato nitidezza ombre in pista e showroom</div></div>
+          <div class="fh4-seg-group">
+            ${(['off', '1024', '2048', '4096'] as const).map((sq) => `
+              <button class="fh4-seg-btn ${shadowVal === sq ? 'active' : ''}" data-set="shadowQuality" data-val="${sq}">${sq === 'off' ? 'OFF' : `${sq}PX`}</button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="fh4-set-row">
+          <div><strong>Riflessi &amp; Specchio Pavimento</strong><div class="fh4-muted">Specchio planare Showroom e intensità riflessi HDR carrozzeria</div></div>
+          <div class="fh4-seg-group">
+            ${(['off', 'low', 'high', 'ultra'] as const).map((rq) => `
+              <button class="fh4-seg-btn ${reflVal === rq ? 'active' : ''}" data-set="reflectionQuality" data-val="${rq}">${rq.toUpperCase()}</button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="fh4-set-row">
+          <div><strong>Densità Vegetazione &amp; Erba 3D</strong><div class="fh4-muted">Quantità di alberi, felci ed erba 3D in Horizon Valley</div></div>
+          <div class="fh4-seg-group">
+            ${(['low', 'medium', 'high', 'extreme'] as const).map((vg) => `
+              <button class="fh4-seg-btn ${vegVal === vg ? 'active' : ''}" data-set="vegetationDensity" data-val="${vg}">${vg.toUpperCase()}</button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="fh4-set-row">
+          <div><strong>Scala Risoluzione Rendering</strong><span class="fh4-range-val">${resScale}%</span></div>
+          <input type="range" class="fh4-range" min="75" max="150" step="5" value="${resScale}" data-range="resolutionScale">
+        </div>
+
+        <div class="fh4-set-row">
+          <div><strong>Intensità HDR Bloom &amp; Bagliore Fari</strong><span class="fh4-range-val">${bloomVal}%</span></div>
+          <input type="range" class="fh4-range" min="0" max="150" step="5" value="${bloomVal}" data-range="bloomIntensity">
+        </div>
+
+        <div class="fh4-set-row">
+          <div><strong>Esposizione &amp; Luminosità ACES</strong><span class="fh4-range-val">${expVal}%</span></div>
+          <input type="range" class="fh4-range" min="80" max="130" step="2" value="${expVal}" data-range="exposure">
+        </div>
+
+        <div class="fh4-set-row">
+          <div><strong>Vibrazione Telecamera &amp; Effetto Velocità</strong><div class="fh4-muted">Disattivo di default per guida ultra-fluida senza scosse in partenza</div></div>
+          <button class="fh4-toggle ${camShakeOn ? 'on' : ''}" id="set-camshake-toggle">${camShakeOn ? 'ATTIVO' : 'DISATTIVO (FLUIDO)'}</button>
         </div>
 
         <div class="fh4-set-row">
@@ -1198,7 +1862,7 @@ export class HorizonUIController {
         </div>
 
         <div class="fh4-set-row">
-          <div><strong>Densità Traffico Open World</strong><div class="fh4-muted">Auto civili su autostrade e strade</div></div>
+          <div><strong>Densità Traffico Open World</strong><div class="fh4-muted">Auto 3D civili su autostrade e strade</div></div>
           <div class="fh4-seg-group">
             ${(['off', 'low', 'normal'] as const).map((td) => `
               <button class="fh4-seg-btn ${(s.trafficDensity || 'normal') === td ? 'active' : ''}" data-set="trafficDensity" data-val="${td}">${td.toUpperCase()}</button>
@@ -1274,48 +1938,43 @@ export class HorizonUIController {
           </div>
         </div>
         <div class="fh4-set-row">
-          <div><strong>Volume Master</strong><span>${s.masterVolume}%</span></div>
+          <div><strong>Volume Master</strong><span class="fh4-range-val">${s.masterVolume}%</span></div>
           <input type="range" class="fh4-range" min="0" max="100" value="${s.masterVolume}" data-range="masterVolume">
         </div>
         <div class="fh4-set-row">
-          <div><strong>Volume Motore & Scarico</strong><span>${s.engineVolume}%</span></div>
+          <div><strong>Volume Motore &amp; Scarico</strong><span class="fh4-range-val">${s.engineVolume}%</span></div>
           <input type="range" class="fh4-range" min="0" max="150" value="${s.engineVolume}" data-range="engineVolume">
         </div>
       `;
     } else if (this.settingsCat === 'controls') {
       rightHtml = `
-        <div class="fh4-set-row">
-          <div><strong>Sensibilità Sterzo</strong><span>${s.steerSensitivity}%</span></div>
+        ${this._renderInteractiveKeyboardHtml()}
+        <div class="fh4-set-row" style="margin-top:12px">
+          <div><strong>Sensibilità Sterzo</strong><span class="fh4-range-val">${s.steerSensitivity}%</span></div>
           <input type="range" class="fh4-range" min="50" max="160" value="${s.steerSensitivity}" data-range="steerSensitivity">
         </div>
         <div class="fh4-set-row">
-          <div><strong>Linearità Sterzo</strong><span>${s.steerLinearity}%</span></div>
+          <div><strong>Linearità Sterzo</strong><span class="fh4-range-val">${s.steerLinearity}%</span></div>
           <input type="range" class="fh4-range" min="80" max="200" value="${s.steerLinearity}" data-range="steerLinearity">
         </div>
         <div class="fh4-set-row">
           <div><strong>Volante Sim-Racing / Gamepad USB</strong><div class="fh4-muted">Logitech, Thrustmaster, Fanatec, Xbox/PS Controller</div></div>
           <button class="fh4-btn-secondary" id="set-webhid-btn">RILEVA VOLANTE USB</button>
         </div>
-        <div class="fh4-controls-legend">
-          <div><kbd>WASD</kbd> / <kbd>Frecce</kbd> Guida</div>
-          <div><kbd>SPAZIO</kbd> Freno a mano (Drift)</div>
-          <div><kbd>SHIFT</kbd> Boost / DRS</div>
-          <div><kbd>M</kbd> Mappa Open World</div>
-          <div><kbd>F</kbd> Modalità Foto & Drone</div>
-          <div><kbd>BACKSPACE</kbd> / <kbd>Y</kbd> Riavvolgi 10s</div>
-          <div><kbd>INVIO</kbd> Avvia Evento al Portale</div>
-          <div><kbd>X</kbd> Sfida Testa a Testa</div>
-          <div><kbd>T</kbd> Clacson · <kbd>N</kbd> Radio · <kbd>C</kbd> Camera</div>
-        </div>
       `;
     } else {
       const sb = Boolean(this.career.profile.sandboxUnlockAll);
       rightHtml = `
         <div class="fh4-set-row">
-          <div><strong>Stile HUD di Guida</strong><div class="fh4-muted">Zero sfocature costose per garantire massimi FPS</div></div>
+          <div><strong>Stile HUD &amp; Tachimetro</strong><div class="fh4-muted">Scegli tra Horizon, Classico dettagliato (LED + pedali + G-Force), F1 o Minimale</div></div>
           <div class="fh4-seg-group">
-            ${(['horizon', 'f1', 'minimal'] as const).map((hp) => `
-              <button class="fh4-seg-btn ${(s.hudPreset || 'horizon') === hp ? 'active' : ''}" data-set="hudPreset" data-val="${hp}">${hp.toUpperCase()}</button>
+            ${([
+              { id: 'horizon', lbl: 'HORIZON' },
+              { id: 'classic', lbl: 'CLASSICO' },
+              { id: 'f1', lbl: 'F1' },
+              { id: 'minimal', lbl: 'MINIMALE' }
+            ] as const).map((hp) => `
+              <button class="fh4-seg-btn ${(s.hudPreset || 'horizon') === hp.id ? 'active' : ''}" data-set="hudPreset" data-val="${hp.id}">${hp.lbl}</button>
             `).join('')}
           </div>
         </div>
@@ -1327,7 +1986,7 @@ export class HorizonUIController {
           </div>
         </div>
         <div class="fh4-set-row">
-          <div><strong>Modalità Sandbox (Sblocca tutte le 28 Auto)</strong><div class="fh4-muted">Opzionale: disattiva per la Carriera Vera progressiva</div></div>
+          <div><strong>Modalità Sandbox (Sblocca tutte le Auto)</strong><div class="fh4-muted">Opzionale: disattiva per la Carriera Vera progressiva</div></div>
           <button class="fh4-toggle ${sb ? 'on' : ''}" id="set-sandbox-toggle">${sb ? 'SANDBOX ATTIVO' : 'CARRIERA VERA'}</button>
         </div>
         <div class="fh4-set-row">
@@ -1340,84 +1999,141 @@ export class HorizonUIController {
       `;
     }
 
-    this.contentHost.innerHTML = `
+    host.innerHTML = `
       <div class="fh4-settings-layout">
         <aside class="fh4-settings-rail">
           <div class="fh4-kicker">IMPOSTAZIONI</div>
-          <button class="fh4-rail-btn ${this.settingsCat === 'graphics' ? 'active' : ''}" data-scat="graphics">${uiIcon('graphics', 16)}<span>Grafica & FPS</span></button>
-          <button class="fh4-rail-btn ${this.settingsCat === 'difficulty' ? 'active' : ''}" data-scat="difficulty">${uiIcon('difficulty', 16)}<span>Difficoltà & CR</span></button>
-          <button class="fh4-rail-btn ${this.settingsCat === 'audio' ? 'active' : ''}" data-scat="audio">${uiIcon('audio', 16)}<span>Audio & Radio</span></button>
-          <button class="fh4-rail-btn ${this.settingsCat === 'controls' ? 'active' : ''}" data-scat="controls">${uiIcon('controls', 16)}<span>Comandi & Volante</span></button>
-          <button class="fh4-rail-btn ${this.settingsCat === 'career' ? 'active' : ''}" data-scat="career">${uiIcon('hud', 16)}<span>HUD & Carriera</span></button>
+          <button class="fh4-rail-btn ${this.settingsCat === 'graphics' ? 'active' : ''}" data-scat="graphics">${uiIcon('graphics', 16)}<span>Grafica &amp; FPS</span></button>
+          <button class="fh4-rail-btn ${this.settingsCat === 'difficulty' ? 'active' : ''}" data-scat="difficulty">${uiIcon('difficulty', 16)}<span>Difficoltà &amp; CR</span></button>
+          <button class="fh4-rail-btn ${this.settingsCat === 'audio' ? 'active' : ''}" data-scat="audio">${uiIcon('audio', 16)}<span>Audio &amp; Radio</span></button>
+          <button class="fh4-rail-btn ${this.settingsCat === 'controls' ? 'active' : ''}" data-scat="controls">${uiIcon('controls', 16)}<span>Comandi &amp; Tastiera</span></button>
+          <button class="fh4-rail-btn ${this.settingsCat === 'career' ? 'active' : ''}" data-scat="career">${uiIcon('hud', 16)}<span>HUD &amp; Carriera</span></button>
         </aside>
         <div class="fh4-settings-body">${rightHtml}</div>
       </div>
     `;
 
-    this.contentHost.querySelectorAll<HTMLButtonElement>('[data-scat]').forEach((btn) => {
+    const rerender = () => {
+      this.renderSettingsInto(host, onAfterChange);
+      onAfterChange?.();
+    };
+
+    host.querySelectorAll<HTMLButtonElement>('[data-scat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.settingsCat = (btn.dataset.scat as SettingsCategoryId) || 'graphics';
-        this.renderActiveTab();
+        rerender();
       });
     });
 
-    this.contentHost.querySelectorAll<HTMLButtonElement>('[data-set]').forEach((btn) => {
+    host.querySelectorAll<HTMLButtonElement>('[data-set]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const key = btn.dataset.set as keyof GameSettings;
         const val = btn.dataset.val!;
         (this.settings as unknown as Record<string, unknown>)[key] = val;
+        if (key === 'quality') {
+          const q = val as QualityPreset;
+          this.settings.shadowQuality = q === 'low' ? 'off' : q === 'medium' ? '1024' : '2048';
+          this.settings.reflectionQuality = q === 'ultra' ? 'ultra' : q === 'high' ? 'high' : q === 'medium' ? 'low' : 'off';
+          this.settings.vegetationDensity = q === 'ultra' ? 'high' : q === 'high' ? 'medium' : 'low';
+        }
         if (key === 'season') this.callbacks.onSeasonChange(val as SeasonType);
         if (key === 'radioStation') this.callbacks.onRadioChange?.(val as 'pulse' | 'bass' | 'synth' | 'off');
         this.callbacks.onSettingsChanged();
-        this.renderActiveTab();
+        rerender();
       });
     });
 
-    this.contentHost.querySelectorAll<HTMLButtonElement>('[data-toggle]').forEach((btn) => {
+    host.querySelectorAll<HTMLButtonElement>('[data-toggle]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const key = btn.dataset.toggle as keyof GameSettings;
         const cur = Boolean((this.settings as unknown as Record<string, unknown>)[key]);
         (this.settings as unknown as Record<string, unknown>)[key] = !cur;
         this.callbacks.onSettingsChanged();
-        this.renderActiveTab();
+        rerender();
       });
     });
 
-    this.contentHost.querySelectorAll<HTMLInputElement>('[data-range]').forEach((inp) => {
+    host.querySelector('#set-camshake-toggle')?.addEventListener('click', () => {
+      const next = (this.settings.cameraShakeIntensity ?? 0) > 0 ? 0 : 60;
+      this.settings.cameraShakeIntensity = next;
+      this.settings.speedFovIntensity = next > 0 ? 50 : 0;
+      this.callbacks.onSettingsChanged();
+      rerender();
+    });
+
+    host.querySelectorAll<HTMLInputElement>('[data-range]').forEach((inp) => {
       inp.addEventListener('input', () => {
         const key = inp.dataset.range as keyof GameSettings;
         (this.settings as unknown as Record<string, unknown>)[key] = Number(inp.value);
+        const valSpan = inp.closest('.fh4-set-row')?.querySelector('.fh4-range-val');
+        if (valSpan) valSpan.textContent = `${inp.value}%`;
         this.callbacks.onSettingsChanged();
+        onAfterChange?.();
       });
     });
 
-    this.contentHost.querySelector('#set-sandbox-toggle')?.addEventListener('click', () => {
-      this.career.profile.sandboxUnlockAll = !this.career.profile.sandboxUnlockAll;
-      this.career.save();
-      this.renderActiveTab();
+    // Interactive QWERTY Keyboard hover/click inspection
+    const allKeys = KEYBOARD_ROWS.flat();
+    const updateKbInspector = (code: string) => {
+      this.selectedKeyCode = code;
+      const def = allKeys.find((k) => k.code === code);
+      if (!def) return;
+      host.querySelectorAll<HTMLButtonElement>('[data-kb-code]').forEach((b) => {
+        b.classList.toggle('selected', b.dataset.kbCode === code);
+      });
+      const insp = host.querySelector('#fh4-kb-inspector');
+      if (insp) {
+        const groupLabel = def.group === 'drive'
+          ? 'GUIDA'
+          : def.group === 'action'
+            ? 'AZIONE & DRIFT'
+            : def.group === 'view'
+              ? 'MAPPA, FOTO & HUD'
+              : def.group === 'social'
+                ? 'CONVOY & RADIO'
+                : 'NON ASSEGNATO';
+        insp.innerHTML = `
+          <div class="fh4-kb-insp-key">${def.label}</div>
+          <div>
+            <div class="fh4-kicker">${groupLabel}</div>
+            <strong>${def.title || 'Tasto Non Assegnato'}</strong>
+            <div class="fh4-muted">${def.desc || 'Questo tasto non ha un comando attivo durante la guida.'}</div>
+          </div>
+        `;
+      }
+    };
+    host.querySelectorAll<HTMLButtonElement>('[data-kb-code]').forEach((btn) => {
+      btn.addEventListener('mouseenter', () => updateKbInspector(btn.dataset.kbCode || 'W'));
+      btn.addEventListener('click', () => updateKbInspector(btn.dataset.kbCode || 'W'));
     });
 
-    this.contentHost.querySelector('#set-webhid-btn')?.addEventListener('click', async () => {
+    host.querySelector('#set-sandbox-toggle')?.addEventListener('click', () => {
+      this.career.profile.sandboxUnlockAll = !this.career.profile.sandboxUnlockAll;
+      this.career.save();
+      rerender();
+    });
+
+    host.querySelector('#set-webhid-btn')?.addEventListener('click', async () => {
       const res = await this.callbacks.onRequestWebHID?.();
-      const btn = document.getElementById('set-webhid-btn');
+      const btn = host.querySelector('#set-webhid-btn');
       if (btn && res) btn.textContent = res.slice(0, 24);
     });
 
-    this.contentHost.querySelector('#car-export-save')?.addEventListener('click', () => {
+    host.querySelector('#car-export-save')?.addEventListener('click', () => {
       const json = this.career.exportJSON();
       const blob = new Blob([json], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `apex-horizon-2.0-save.json`;
+      a.download = `apex-horizon-2.4-save.json`;
       a.click();
     });
 
-    this.contentHost.querySelector('#car-reset-save')?.addEventListener('click', () => {
+    host.querySelector('#car-reset-save')?.addEventListener('click', () => {
       this.career.resetCareer();
       this.selectedCarId = this.career.profile.ownedCarIds[0] || 'bmw_m4';
       this.settings.teamId = this.selectedCarId;
       this.callbacks.onSelectCarPreview(this.getSelectedTeam());
-      this.renderActiveTab();
+      rerender();
     });
   }
 }

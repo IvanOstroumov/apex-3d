@@ -1452,16 +1452,9 @@ export function stepOpenWorldCarPhysics(
   let vLat = car.vel.x * rightX + car.vel.z * rightZ;
   const absV = Math.abs(vFwd);
 
-  // Boost / Nitrous / ERS on Shift
-  const wantsBoost = (car.ersInput || car.drsInput) && vFwd > 8 && car.ersEnergy > 2;
-  if (wantsBoost) {
-    car.ersActive = true;
-    car.ersEnergy = Math.max(0, car.ersEnergy - 24 * dt);
-  } else {
-    car.ersActive = false;
-    const regen = car.isDrifting ? 18 : car.brakeInput > 0.15 ? 14 : 6;
-    car.ersEnergy = Math.min(GAME_CONSTANTS.ERS_MAX, car.ersEnergy + regen * dt);
-  }
+  // Realistic Open World: no artificial nitro boost (keep pure mechanical ICE / Turbo / Supercharger power!)
+  car.ersActive = false;
+  car.ersEnergy = GAME_CONSTANTS.ERS_MAX;
 
   const speedRatio = THREE.MathUtils.clamp(absV / 95, 0, 1.2);
   const qDyn = 0.5 * GAME_CONSTANTS.AIR_DENSITY * vFwd * vFwd;
@@ -1505,39 +1498,46 @@ export function stepOpenWorldCarPhysics(
   const hb = THREE.MathUtils.clamp(car.handbrakeInput ?? 0, 0, 1);
 
   if (!isAir) {
-    if (car.throttleInput > 0.01 && vFwd >= -0.8 && car.shiftCutTimer <= 0 && car.gear !== 0) {
-      const boostKW = car.ersActive ? Math.max(140, p.ersPowerKW) : 0;
-      const totalPowerWatts = (p.icePowerKW + boostKW) * 1000;
-      const launchBite = p.drivetrain === 'AWD' ? 1.24 : 1.04;
-      const offRoadTorque = surf.onRoad ? 1.0 : (isOffroadBuild ? 0.95 : 0.78);
-      const revLimiterMult = car.gear > 0
-        ? THREE.MathUtils.clamp((gearMaxSpeed * 1.04 - vFwd) / (gearMaxSpeed * 0.07), 0, 1)
-        : 1.0;
-      const gearCap = (car.gear <= 1 ? 15200 : car.gear === 2 ? 15600 : 16200) * launchBite * offRoadTorque;
-      const rawDrive = Math.min(gearCap, totalPowerWatts / Math.max(11.5, vFwd));
-      fxEngine = car.throttleInput * rawDrive * revLimiterMult * clutchEngage;
+    if (car.throttleInput > 0.01) {
+      if (vFwd < -0.25) {
+        // Instant crisp Reverse -> Forward braking recovery (never gets stuck going backwards!)
+        fxEngine = car.throttleInput * Math.max(p.maxBrakeForce * 0.92, 24000);
+        if (car.gear === -1) car.gear = 1;
+      } else if (car.shiftCutTimer <= 0) {
+        if (car.gear <= 0) car.gear = 1;
+        const totalPowerWatts = p.icePowerKW * 1000;
+        const launchBite = p.drivetrain === 'AWD' ? 1.24 : 1.06;
+        const offRoadTorque = surf.onRoad ? 1.0 : (isOffroadBuild ? 0.96 : 0.84);
+        const revLimiterMult = car.gear > 0
+          ? THREE.MathUtils.clamp((gearMaxSpeed * 1.04 - vFwd) / (gearMaxSpeed * 0.07), 0, 1)
+          : 1.0;
+        const gearCap = (car.gear <= 1 ? 15600 : car.gear === 2 ? 15800 : 16400) * launchBite * offRoadTorque;
+        const rawDrive = Math.min(gearCap, totalPowerWatts / Math.max(11.5, Math.max(0, vFwd)));
+        fxEngine = car.throttleInput * rawDrive * revLimiterMult * clutchEngage;
+      }
     }
 
     if (car.brakeInput > 0.01) {
-      if (vFwd > 1.0) {
+      if (vFwd > 0.65) {
         const totalBrake = car.brakeInput * p.maxBrakeForce;
         fxBrakeFront = totalBrake * 0.60;
         fxBrakeRear = totalBrake * 0.40;
-      } else {
-        fxEngine = -car.brakeInput * 8200;
+      } else if (car.throttleInput < 0.05) {
+        fxEngine = -car.brakeInput * 9200;
       }
     }
   }
 
   // Rolling & off-road resistance
-  const offRoadDrag = surf.surfaceType === 'dirt' ? 140 : surf.surfaceType === 'grass' ? 220 : surf.surfaceType === 'snow' ? 260 : 32;
+  const offRoadDrag = surf.surfaceType === 'dirt' ? 120 : surf.surfaceType === 'grass' ? 185 : surf.surfaceType === 'snow' ? 210 : 32;
   const rollingRes = isAir
     ? 0
-    : vFwd * (24 + offRoadDrag * (isOffroadBuild ? 0.35 : 0.75)) + Math.sign(vFwd) * (180 + offRoadDrag * 1.8);
+    : vFwd * (24 + offRoadDrag * (isOffroadBuild ? 0.32 : 0.65)) + Math.sign(vFwd) * (180 + offRoadDrag * 1.4);
 
-  // Road slope gravity component from terrain normal
+  // Automatic Hill-Hold when idle & nearly stationary (prevents unwanted backward rolling on hills/off-road!)
+  const isIdleHillHold = !isAir && absV < 1.35 && car.throttleInput < 0.02 && car.brakeInput < 0.02;
   const slopeAlongFwd = -(surf.normalX * fwdX + surf.normalZ * fwdZ);
-  const fSlope = isAir ? 0 : mass * GAME_CONSTANTS.GRAVITY * slopeAlongFwd;
+  const fSlope = isAir || isIdleHillHold ? 0 : mass * GAME_CONSTANTS.GRAVITY * THREE.MathUtils.clamp(slopeAlongFwd, -0.35, 0.35);
 
   // Steering shaping + Drift steering angle kit
   let shapedSteer = car.steerInput;
@@ -1677,6 +1677,10 @@ export function stepOpenWorldCarPhysics(
   const aLong = fxNet / mass;
   const prevFwd = vFwd;
   vFwd += aLong * dt;
+  if (isIdleHillHold) {
+    vFwd *= Math.exp(-16 * dt);
+    if (Math.abs(vFwd) < 0.08) vFwd = 0;
+  }
   if (!isAir && prevFwd > 0 && vFwd < 0 && car.brakeInput > 0.05 && car.throttleInput < 0.05) vFwd = 0;
   const topCapMS = 118 * gearMult;
   vFwd = THREE.MathUtils.clamp(vFwd, -22, topCapMS);

@@ -1329,6 +1329,8 @@ export interface BuildCarOptions {
   customPlateText?: string;
   underglowColor?: string;
   rideHeightOffsetM?: number;
+  aeroLevel?: 0 | 1 | 2;
+  exhaustLevel?: 0 | 1 | 2;
 }
 
 export function buildF1Car(
@@ -1350,7 +1352,9 @@ export function buildF1Car(
     customRimColor = '',
     customPlateText = '',
     underglowColor = '',
-    rideHeightOffsetM = 0
+    rideHeightOffsetM = 0,
+    aeroLevel = 0,
+    exhaustLevel = 0
   } = options;
 
   // Apply custom paint color & finish overrides without mutating global config
@@ -1731,6 +1735,180 @@ export function buildF1Car(
       const glowMesh = new THREE.Mesh(glowGeo, glowMat);
       glowMesh.position.y = 0.04;
       root.add(glowMesh);
+    }
+
+    // Visible 3D Body Upgrades (Aero Stage 1/2 & Titanium Exhaust Stage 1/2) — auto-fitted to every supercar!
+    if (!isGhost && (aeroLevel > 0 || exhaustLevel > 0)) {
+      const bodyBox = new THREE.Box3().setFromObject(bodyGroup);
+      const minX = Number.isFinite(bodyBox.min.x) ? Math.max(-1.25, bodyBox.min.x) : -0.98;
+      const maxX = Number.isFinite(bodyBox.max.x) ? Math.min(1.25, bodyBox.max.x) : 0.98;
+      const halfW = Math.max(0.84, Math.min(0.95, (maxX - minX) * 0.45));
+      const minZ = Number.isFinite(bodyBox.min.z) ? Math.max(-2.65, bodyBox.min.z) : -2.28;
+      const maxZ = Number.isFinite(bodyBox.max.z) ? Math.min(2.65, bodyBox.max.z) : 2.24;
+      const maxY = Number.isFinite(bodyBox.max.y) ? THREE.MathUtils.clamp(bodyBox.max.y, 1.05, 1.85) : 1.28;
+      const isTruck = team.vehicleModelId === 'ford_raptor';
+      const baseFloorY = isTruck ? 0.36 : 0.145;
+
+      const kitGroup = new THREE.Group();
+      kitGroup.name = 'visual_body_kit';
+      const kitCarbonMat = shared.carbonMat;
+      const kitAlumMat = new THREE.MeshStandardMaterial({
+        color: '#d8e0ec',
+        metalness: 0.92,
+        roughness: 0.20,
+        envMapIntensity: 1.4
+      });
+      const kitAccentMat = new THREE.MeshStandardMaterial({
+        color: '#ff1464',
+        metalness: 0.35,
+        roughness: 0.32
+      });
+
+      if (aeroLevel >= 1) {
+        // Stage 1 Aero: Carbon Front Splitter + Twin Support Struts + Side Skirt Blades + Rear Diffuser Strakes
+        const splitter = new THREE.Mesh(
+          new THREE.BoxGeometry(halfW * 2.04, 0.036, 0.42),
+          kitCarbonMat
+        );
+        splitter.position.set(0, baseFloorY, maxZ - 0.04);
+        splitter.castShadow = allowCarShadow;
+        kitGroup.add(splitter);
+
+        // Red/Magenta accent pinstripe along front splitter lip
+        const lipTrim = new THREE.Mesh(
+          new THREE.BoxGeometry(halfW * 2.02, 0.014, 0.025),
+          kitAccentMat
+        );
+        lipTrim.position.set(0, baseFloorY + 0.012, maxZ + 0.165);
+        kitGroup.add(lipTrim);
+
+        // Splitter endplate winglets & aluminum tie rods
+        for (const sgn of [-1, 1]) {
+          const endW = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.14, 0.34), kitCarbonMat);
+          endW.position.set(sgn * (halfW * 1.02), baseFloorY + 0.065, maxZ - 0.06);
+          kitGroup.add(endW);
+
+          const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.24, 6), kitAlumMat);
+          rod.position.set(sgn * (halfW * 0.42), baseFloorY + 0.11, maxZ + 0.05);
+          rod.rotation.x = -0.35;
+          kitGroup.add(rod);
+
+          // Side Skirt Carbon Blades + rear aero flick
+          const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.035, 2.24), kitCarbonMat);
+          skirt.position.set(sgn * (halfW + 0.015), baseFloorY + 0.015, -0.04);
+          skirt.castShadow = allowCarShadow;
+          kitGroup.add(skirt);
+
+          const skirtFlick = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.13, 0.24), kitCarbonMat);
+          skirtFlick.position.set(sgn * (halfW + 0.065), baseFloorY + 0.07, -1.04);
+          kitGroup.add(skirtFlick);
+        }
+
+        // Aggressive 5-Fin Rear Diffuser under rear bumper
+        const diffBack = new THREE.Mesh(new THREE.BoxGeometry(halfW * 1.56, 0.05, 0.32), kitCarbonMat);
+        diffBack.position.set(0, baseFloorY + 0.04, minZ + 0.08);
+        kitGroup.add(diffBack);
+        for (const fx of [-0.54, -0.27, 0, 0.27, 0.54]) {
+          const fin = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.16, 0.34), kitCarbonMat);
+          fin.position.set(fx * halfW, baseFloorY + 0.075, minZ + 0.03);
+          kitGroup.add(fin);
+        }
+      }
+
+      if (aeroLevel >= 2) {
+        // Stage 2 Forza GT3 Race Aero: Sculpted Carbon Swan-Neck Rear Spoiler Wing + Front Bumper Canards!
+        const wingZ = minZ + (isTruck ? 0.25 : 0.20);
+        const wingY = isTruck ? maxY - 0.12 : Math.min(maxY + 0.02, 1.24);
+        const anchorY = isTruck ? maxY - 0.56 : Math.max(0.68, wingY - 0.42);
+        const pylonH = Math.max(0.24, wingY - anchorY);
+        const wingSpan = halfW * 2.02;
+
+        // Airfoil main carbon wing plane (subtle concave race camber + gurney flap)
+        const mainBlade = new THREE.Mesh(new THREE.BoxGeometry(wingSpan, 0.038, 0.30), kitCarbonMat);
+        mainBlade.position.set(0, wingY, wingZ);
+        mainBlade.rotation.x = 0.095;
+        mainBlade.castShadow = allowCarShadow;
+        kitGroup.add(mainBlade);
+
+        const gurney = new THREE.Mesh(new THREE.BoxGeometry(wingSpan - 0.04, 0.034, 0.022), kitAccentMat);
+        gurney.position.set(0, wingY + 0.032, wingZ - 0.135);
+        kitGroup.add(gurney);
+
+        // Twin CNC Aluminum Swan-Neck Uprights anchored deeply into rear decklid (never floats!)
+        for (const sgn of [-1, 1]) {
+          const px = sgn * (halfW * 0.42);
+          const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.028, pylonH, 0.16), kitAlumMat);
+          pylon.position.set(px, anchorY + pylonH * 0.5, wingZ + 0.05);
+          pylon.rotation.x = -0.18;
+          pylon.castShadow = allowCarShadow;
+          kitGroup.add(pylon);
+
+          // Swan-neck top hook wrapping over wing leading edge
+          const hook = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.045, 0.16), kitAlumMat);
+          hook.position.set(px, wingY + 0.028, wingZ + 0.03);
+          kitGroup.add(hook);
+
+          // Sculpted GT3 Carbon Wing Endplates
+          const endPlate = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.24, 0.38), kitCarbonMat);
+          endPlate.position.set(sgn * (wingSpan * 0.5 + 0.008), wingY - 0.015, wingZ - 0.01);
+          endPlate.castShadow = allowCarShadow;
+          kitGroup.add(endPlate);
+
+          const endTrim = new THREE.Mesh(new THREE.BoxGeometry(0.030, 0.025, 0.34), kitAccentMat);
+          endTrim.position.set(sgn * (wingSpan * 0.5 + 0.01), wingY + 0.075, wingZ - 0.01);
+          kitGroup.add(endTrim);
+
+          // Twin Front Bumper Dive-Plane Canards on both corners
+          for (let ci = 0; ci < 2; ci++) {
+            const canard = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.018, 0.26), kitCarbonMat);
+            canard.position.set(sgn * (halfW - 0.01), baseFloorY + 0.18 + ci * 0.11, maxZ - 0.34 - ci * 0.06);
+            canard.rotation.set(0.18, sgn * -0.22, sgn * -0.14);
+            kitGroup.add(canard);
+          }
+        }
+      }
+
+      if (exhaustLevel >= 1) {
+        // Race Titanium Exhaust Tips (Dual for Stage 1, Quad Burnt-Blue Titanium for Stage 2!)
+        const tiMat = new THREE.MeshStandardMaterial({
+          color: '#b8c4d8',
+          metalness: 0.94,
+          roughness: 0.18,
+          envMapIntensity: 1.5
+        });
+        const burntTipMat = new THREE.MeshStandardMaterial({
+          color: exhaustLevel >= 2 ? '#3b82f6' : '#a855f7',
+          emissive: exhaustLevel >= 2 ? '#1d4ed8' : '#312e81',
+          emissiveIntensity: 0.32,
+          metalness: 0.92,
+          roughness: 0.16,
+          envMapIntensity: 1.6
+        });
+        const boreMat = new THREE.MeshBasicMaterial({ color: '#05070c' });
+        const pipeXs = exhaustLevel >= 2
+          ? [-0.56, -0.42, 0.42, 0.56]
+          : [-0.50, 0.50];
+        const tipGeo = new THREE.CylinderGeometry(0.052, 0.056, 0.22, 14);
+        tipGeo.rotateX(Math.PI / 2);
+        const ringGeo = new THREE.TorusGeometry(0.050, 0.011, 8, 16);
+        const boreGeo = new THREE.CircleGeometry(0.043, 12);
+        for (const px of pipeXs) {
+          const tip = new THREE.Mesh(tipGeo, tiMat);
+          tip.position.set(px * halfW, baseFloorY + 0.125, minZ + 0.02);
+          kitGroup.add(tip);
+
+          const burntRing = new THREE.Mesh(ringGeo, burntTipMat);
+          burntRing.position.set(px * halfW, baseFloorY + 0.125, minZ - 0.09);
+          kitGroup.add(burntRing);
+
+          const bore = new THREE.Mesh(boreGeo, boreMat);
+          bore.rotation.y = Math.PI;
+          bore.position.set(px * halfW, baseFloorY + 0.125, minZ - 0.092);
+          kitGroup.add(bore);
+        }
+      }
+
+      bodyGroup.add(kitGroup);
     }
 
     bodyGroup.add(drsFlapGroup);
@@ -2149,11 +2327,26 @@ export function buildF1Car(
   };
 }
 
-export function updateCarVisuals(carVis: F1CarVisual, state: CarState, dt: number, nowMs: number, isCockpitCam = false): void {
-  // 0. Sync 3D world position, heading, and terrain slope/jump pitch & roll!
-  carVis.root.position.copy(state.pos);
-  carVis.root.rotation.order = 'YXZ';
-  carVis.root.rotation.set(state.roadPitch || 0, state.yaw, state.roadRoll || 0);
+export function updateCarVisuals(
+  carVis: F1CarVisual,
+  state: CarState,
+  dt: number,
+  nowMs: number,
+  isCockpitCam = false,
+  renderAlpha = 1.0
+): void {
+  // 0. Sync 3D world position, heading, and terrain slope/jump pitch & roll with smooth fixed-step interpolation!
+  const alpha = THREE.MathUtils.clamp(renderAlpha, 0, 1);
+  if (state.prevPos && alpha < 0.999 && state.prevPos.distanceToSquared(state.pos) < 400) {
+    carVis.root.position.lerpVectors(state.prevPos, state.pos, alpha);
+    const dyaw = Math.atan2(Math.sin(state.yaw - state.prevYaw), Math.cos(state.yaw - state.prevYaw));
+    carVis.root.rotation.order = 'YXZ';
+    carVis.root.rotation.set(state.roadPitch || 0, state.prevYaw + dyaw * alpha, state.roadRoll || 0);
+  } else {
+    carVis.root.position.copy(state.pos);
+    carVis.root.rotation.order = 'YXZ';
+    carVis.root.rotation.set(state.roadPitch || 0, state.yaw, state.roadRoll || 0);
+  }
 
   // Live tire compound sidewall color swap (after pit stop)
   if (carVis.lastCompound !== state.compound) {

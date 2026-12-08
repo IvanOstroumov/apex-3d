@@ -47,6 +47,10 @@ export interface CarCatalogMeta {
 }
 
 export function getCarCatalogMeta(team: TeamConfig): CarCatalogMeta {
+  // Single mega-exclusive Wheelspin-only Hypercar drop!
+  if (team.id === 'koenigsegg_jesko') {
+    return { priceCR: 3200000, rarity: 'legendary', unlockSource: 'wheelspin' };
+  }
   if (team.priceCR !== undefined && team.rarity && team.unlockSource) {
     return { priceCR: team.priceCR, rarity: team.rarity, unlockSource: team.unlockSource };
   }
@@ -70,13 +74,13 @@ export function getCarCatalogMeta(team: TeamConfig): CarCatalogMeta {
     };
   }
   if (team.id === 'mclaren_720s' || team.id === 'ferrari_488' || team.id === 'lambo_huracan') {
-    return { priceCR: 340000, rarity: 'epic', unlockSource: 'autoshow' };
+    return { priceCR: 480000, rarity: 'epic', unlockSource: 'autoshow' };
   }
   if (team.id === 'porsche_911_gt3' || team.id === 'audi_r8' || team.id === 'amg_gt') {
-    return { priceCR: 215000, rarity: 'rare', unlockSource: 'autoshow' };
+    return { priceCR: 295000, rarity: 'rare', unlockSource: 'autoshow' };
   }
   if (team.id === 'nissan_gtr' || team.id === 'corvette_c8' || team.id === 'mustang_gt500') {
-    return { priceCR: 125000, rarity: 'rare', unlockSource: 'autoshow' };
+    return { priceCR: 145000, rarity: 'rare', unlockSource: 'autoshow' };
   }
   return { priceCR: 95000, rarity: 'common', unlockSource: 'autoshow' };
 }
@@ -365,7 +369,9 @@ export class CareerManager {
     }
     return {
       version: 2,
-      driverName: 'PILOTA HORIZON',
+      driverName: 'APEX DRIVER',
+      avatarId: 'helmet',
+      avatarColor: '#ff1464',
       credits: 75000,
       xp: 0,
       level: 1,

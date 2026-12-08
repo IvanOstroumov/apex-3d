@@ -40,7 +40,14 @@ type IconKey =
   | 'drag'
   | 'mountain'
   | 'trophy'
-  | 'chevron';
+  | 'chevron'
+  | 'wiki'
+  | 'profile'
+  | 'telemetry'
+  | 'rev'
+  | 'lock'
+  | 'satellite'
+  | 'layers';
 
 const ICON_PATHS: Record<IconKey, string> = {
   play: `<polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/>`,
@@ -67,8 +74,88 @@ const ICON_PATHS: Record<IconKey, string> = {
   drag: `<path d="M13 3L5 14h6l-1 7 9-11h-6l0-7Z"/>`,
   mountain: `<path d="M3 19l6.5-11 4.2 6.4 2.3-3.2L21 19H3Z"/>`,
   trophy: `<path d="M7 4h10v5a5 5 0 0 1-10 0V4Z"/><path d="M7 6H4a2 2 0 0 0 2 4h1M17 6h3a2 2 0 0 1-2 4h-1"/><path d="M12 14v5M8.5 20h7"/>`,
-  chevron: `<polyline points="9 6 15 12 9 18"/>`
+  chevron: `<polyline points="9 6 15 12 9 18"/>`,
+  wiki: `<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16.5H6.5A2.5 2.5 0 0 0 4 22V5.5Z"/><path d="M8 7h8M8 11h8M8 15h5"/>`,
+  profile: `<circle cx="12" cy="8.5" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>`,
+  telemetry: `<polyline points="3 16 7 10 11 14 15 7 21 12"/><line x1="3" y1="20" x2="21" y2="20"/>`,
+  rev: `<path d="M12 2v4M4.9 4.9l2.8 2.8M2 12h4M19.1 4.9l-2.8 2.8M22 12h-4"/><circle cx="12" cy="14" r="4.5"/><path d="M12 14l2.5-2.5"/>`,
+  lock: `<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/>`,
+  satellite: `<circle cx="12" cy="12" r="3"/><path d="M4 12h4M16 12h4M12 4v4M12 16v4"/><circle cx="12" cy="12" r="8.5" stroke-dasharray="3 3"/>`,
+  layers: `<polygon points="12 3 21 8 12 13 3 8 12 3"/><polyline points="3 13 12 18 21 13"/><polyline points="3 17 12 22 21 17"/>`
 };
+
+export interface AvatarPreset {
+  id: string;
+  label: string;
+  svgPath: string;
+}
+
+export const AVATAR_COLORS = [
+  '#ff1464', '#00d4ff', '#ffb703', '#22c55e',
+  '#a855f7', '#f97316', '#3b82f6', '#f8fafc'
+];
+
+export const AVATAR_PRESETS: AvatarPreset[] = [
+  {
+    id: 'helmet',
+    label: 'Casco GP',
+    svgPath: `<path d="M12 4a8 8 0 0 0-8 8v3.2c0 1.5 1.2 2.8 2.8 2.8H18a2.5 2.5 0 0 0 2.5-2.5v-1.2A9 9 0 0 0 12 4Z" fill="rgba(255,255,255,0.14)" stroke="currentColor" stroke-width="1.8"/><path d="M11 9.5h8.2c.6 0 1 .5 1 1.1v2.2c0 .7-.5 1.2-1.2 1.2H12.5a2 2 0 0 1-1.9-1.4L10 10.6c-.2-.6.3-1.1 1-1.1Z" fill="currentColor"/>`
+  },
+  {
+    id: 'crown',
+    label: 'Corona Apex',
+    svgPath: `<path d="M3.5 17.5L5.5 7.5l4.2 4.2L12 5.5l2.3 6.2 4.2-4.2 2 10H3.5Z" fill="rgba(255,255,255,0.16)" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><line x1="4" y1="20" x2="20" y2="20" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`
+  },
+  {
+    id: 'apex_wing',
+    label: 'Ala GT3',
+    svgPath: `<path d="M3 9h18l-2 3.5H5L3 9Z" fill="currentColor"/><path d="M8 12.5v5.5M16 12.5v5.5M4 18h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`
+  },
+  {
+    id: 'turbo',
+    label: 'Turbina',
+    svgPath: `<circle cx="12" cy="12" r="7.5" fill="rgba(255,255,255,0.12)" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/><path d="M12 4.5c2.2 2.2 2.2 4.8 0 7.5M19.5 12c-2.2 2.2-4.8 2.2-7.5 0M12 19.5c-2.2-2.2-2.2-4.8 0-7.5M4.5 12c2.2-2.2 4.8-2.2 7.5 0" stroke="currentColor" stroke-width="1.5"/>`
+  },
+  {
+    id: 'drift_tire',
+    label: 'Drift King',
+    svgPath: `<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M12 4v4M12 16v4M4 12h4M16 12h4M6.5 6.5l2.8 2.8M14.7 14.7l2.8 2.8" stroke="currentColor" stroke-width="1.5"/>`
+  },
+  {
+    id: 'checkered',
+    label: 'Bandiera',
+    svgPath: `<path d="M5 4v16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M5 5h14v9H5z" fill="rgba(255,255,255,0.12)" stroke="currentColor" stroke-width="1.6"/><rect x="5" y="5" width="4.5" height="4.5" fill="currentColor"/><rect x="14" y="5" width="5" height="4.5" fill="currentColor"/><rect x="9.5" y="9.5" width="4.5" height="4.5" fill="currentColor"/>`
+  },
+  {
+    id: 'lightning',
+    label: 'Saetta',
+    svgPath: `<polygon points="13.5 2.5 5.5 13 11.5 13 10.5 21.5 18.5 11 12.5 11 13.5 2.5" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>`
+  },
+  {
+    id: 'wolf',
+    label: 'Lupo',
+    svgPath: `<polygon points="4 5 8 10 12 8.5 16 10 20 5 18.5 14 12 20 5.5 14 4 5" fill="rgba(255,255,255,0.14)" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="9.2" cy="13" r="1.2" fill="currentColor"/><circle cx="14.8" cy="13" r="1.2" fill="currentColor"/>`
+  },
+  {
+    id: 'dragon',
+    label: 'Vipera',
+    svgPath: `<path d="M12 3l6 4.5-2 4.5 3.5 4.5L12 21l-7.5-4.5L8 12 6 7.5 12 3Z" fill="rgba(255,255,255,0.14)" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9.5 11.5l2.5 2 2.5-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`
+  },
+  {
+    id: 'star',
+    label: 'Leggenda',
+    svgPath: `<polygon points="12 3 14.8 8.8 21 9.6 16.5 14 17.6 20.2 12 17.2 6.4 20.2 7.5 14 3 9.6 9.2 8.8 12 3" fill="currentColor" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>`
+  }
+];
+
+export function renderAvatarSvg(avatarId = 'helmet', accentColor = '#ff1464', size = 30): string {
+  const preset = AVATAR_PRESETS.find((a) => a.id === avatarId) ?? AVATAR_PRESETS[0];
+  return `
+    <span class="fh4-avatar-badge" style="width:${size}px;height:${size}px;--av-col:${accentColor}">
+      <svg width="${Math.round(size * 0.68)}" height="${Math.round(size * 0.68)}" viewBox="0 0 24 24" fill="none" aria-hidden="true">${preset.svgPath}</svg>
+    </span>
+  `;
+}
 
 export function uiIcon(key: IconKey, size = 18, extraClass = ''): string {
   const cls = extraClass ? ` class="fh4-svg-icon ${extraClass}"` : ' class="fh4-svg-icon"';

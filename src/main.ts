@@ -68,7 +68,7 @@ import { OpenWorldEventController } from './world/openWorldEvents';
 import { HorizonUIController } from './ui/horizonUI';
 import { HorizonHUD, formatTime } from './ui/hud';
 import { WheelspinOverlayUI } from './ui/wheelspinUI';
-import { HorizonWorldMapUI, type OnlineMapPlayer } from './ui/worldMapUI';
+import { HorizonWorldMapUI, type Aerial3DMapState, type OnlineMapPlayer } from './ui/worldMapUI';
 import { HorizonPhotoMode } from './ui/photoMode';
 
 const SETTINGS_STORAGE_KEY = 'apex_horizon_v2_settings';
@@ -157,9 +157,9 @@ async function boot() {
     stencil: false
   });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
+  renderer.toneMappingExposure = (settings.exposure ?? 106) / 100;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.shadowMap.enabled = !isSoftwareRenderer && QUALITY_CONFIG[settings.quality].shadows;
+  renderer.shadowMap.enabled = !isSoftwareRenderer && QUALITY_CONFIG[settings.quality].shadows && settings.shadowQuality !== 'off';
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const scene = new THREE.Scene();
@@ -169,14 +169,18 @@ async function boot() {
   let lastGovCheckMs = performance.now();
   let lastMenuFpsMs = 0;
 
+  // Open World handles declared early so applyRendererQuality can update them live!
+  let openWorldScene: OpenWorldSceneHandle | null = null;
+  let aerialMapState: Aerial3DMapState = { active: false, centerX: 0, centerZ: 0, zoom: 0.24 };
+
   const applyCanvasResolution = () => {
     const q = QUALITY_CONFIG[settings.quality];
-    const userRes = THREE.MathUtils.clamp((settings.resolutionScale || 100) / 100, 0.5, 1.25);
+    const userRes = THREE.MathUtils.clamp((settings.resolutionScale || 100) / 100, 0.70, 1.50);
     const maxAllowedDpr = isSoftwareRenderer ? 0.80 : q.maxDpr;
     const effectiveDpr = THREE.MathUtils.clamp(
       Math.min(window.devicePixelRatio || 1, maxAllowedDpr) * userRes * dynResScale,
       0.55,
-      1.35
+      isSoftwareRenderer ? 0.90 : 1.75
     );
     renderer.setPixelRatio(effectiveDpr);
     renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -186,12 +190,15 @@ async function boot() {
   const applyRendererQuality = (resetDyn = true) => {
     if (resetDyn) dynResScale = 1.0;
     const q = QUALITY_CONFIG[settings.quality];
-    renderer.shadowMap.enabled = !isSoftwareRenderer && q.shadows;
+    const sq = settings.shadowQuality || (q.shadows ? String(q.shadowMapSize) as '1024' | '2048' : 'off');
+    renderer.shadowMap.enabled = !isSoftwareRenderer && sq !== 'off';
     renderer.shadowMap.type = !isSoftwareRenderer && settings.quality !== 'medium'
       ? THREE.PCFShadowMap
       : THREE.BasicShadowMap;
     postPipeline.rebuild(settings.quality, settings.smaaEnabled);
-    showroom.applyQuality(settings.quality);
+    postPipeline.setExposure((settings.exposure ?? 106) / 100);
+    showroom.applyQuality(settings.quality, sq, settings.reflectionQuality);
+    openWorldScene?.applyShadowQuality(sq);
     applyCanvasResolution();
   };
 
@@ -220,8 +227,7 @@ async function boot() {
   let fpsSmooth = 60;
   let frameMsSmooth = 16.6;
 
-  // Open World handles
-  let openWorldScene: OpenWorldSceneHandle | null = null;
+  // Open World handles (openWorldScene declared above)
   let trafficMgr: OpenWorldTrafficManager | null = null;
   let owEvents: OpenWorldEventController | null = null;
   let gpsRoute: THREE.Vector3[] = [];
@@ -250,7 +256,7 @@ async function boot() {
     const upg = career.getUpgrades(team.id);
     const spec = computeEffectiveCarSpec(team, upg);
     const effectiveQuality = isSoftwareRenderer ? 'low' : settings.quality;
-    const useEnv = !isSoftwareRenderer && isPlayer && settings.quality !== 'low';
+    const useEnv = !isSoftwareRenderer && isPlayer && settings.quality !== 'low' && settings.reflectionQuality !== 'off';
     return {
       isPlayer,
       quality: effectiveQuality,
@@ -262,7 +268,9 @@ async function boot() {
       customRimColor: upg.rimColor || '',
       customPlateText: upg.plateText || 'HORIZON',
       underglowColor: upg.underglowColor || '',
-      rideHeightOffsetM: spec.rideHeightOffsetM
+      rideHeightOffsetM: spec.rideHeightOffsetM,
+      aeroLevel: upg.aeroLevel,
+      exhaustLevel: upg.exhaustLevel
     };
   };
 
@@ -297,6 +305,7 @@ async function boot() {
     }
   });
 
+  const mapProjVec = new THREE.Vector3();
   const worldMapUI = new HorizonWorldMapUI(worldNetwork, career, {
     onSetGps: (x, z, label) => {
       if (!playerCar) return;
@@ -341,7 +350,29 @@ async function boot() {
       if (toast) hud.showToast(toast, 3.8);
     },
     onClose: () => {
+      aerialMapState.active = false;
+      camera.fov = 62;
+      camera.updateProjectionMatrix();
+      const hudEl = document.getElementById('fh4-hud-overlay');
+      if (hudEl) hudEl.style.visibility = '';
       paused = false;
+    },
+    onAerial3DChange: (st) => {
+      aerialMapState = { ...st };
+      const hudEl = document.getElementById('fh4-hud-overlay');
+      if (hudEl) hudEl.style.visibility = st.active ? 'hidden' : '';
+      if (!st.active) {
+        camera.fov = 62;
+        camera.updateProjectionMatrix();
+      }
+    },
+    project3DToScreen: (wx, wy, wz) => {
+      mapProjVec.set(wx, wy, wz).project(camera);
+      if (mapProjVec.z > 1) return null;
+      return [
+        (mapProjVec.x * 0.5 + 0.5) * window.innerWidth,
+        (-mapProjVec.y * 0.5 + 0.5) * window.innerHeight
+      ];
     }
   });
 
@@ -395,6 +426,7 @@ async function boot() {
   const returnToMenu = () => {
     if (photoMode.active) photoMode.exit();
     if (worldMapUI.isOpen()) worldMapUI.close();
+    document.getElementById('fh4-ingame-settings-modal')?.classList.add('hidden');
     cleanupGameplayScene();
     appState = 'menu';
     paused = false;
@@ -428,8 +460,10 @@ async function boot() {
       timeOfDay: (settings.timeOfDay || 'day'),
       weather: settings.weather,
       smashedBoards: new Set(career.profile.smashedBoardIds),
-      envMap: !isSoftwareRenderer ? (getHorizonEnv() ?? null) : null,
-      isSoftwareRenderer
+      envMap: !isSoftwareRenderer && settings.reflectionQuality !== 'off' ? (getHorizonEnv() ?? null) : null,
+      isSoftwareRenderer,
+      vegetationDensity: settings.vegetationDensity || 'high',
+      shadowQuality: settings.shadowQuality
     });
     // Keep global scene.environment null so matte terrain/trees/props never execute costly CubeUV PMREM!
     // Real HDRI reflections are attached explicitly to the hero car, glossy asphalt, lake & plaza on real GPUs.
@@ -654,6 +688,17 @@ async function boot() {
       activeCamIdx = (activeCamIdx + 1) % CAM_MODES.length;
     },
     onPause: () => {
+      const profModal = document.getElementById('fh4-profile-modal');
+      if (profModal && !profModal.classList.contains('hidden')) {
+        profModal.classList.add('hidden');
+        return;
+      }
+      const inGameSet = document.getElementById('fh4-ingame-settings-modal');
+      if (inGameSet && !inGameSet.classList.contains('hidden')) {
+        inGameSet.classList.add('hidden');
+        hud.setPaused(true);
+        return;
+      }
       if (photoMode.active) {
         photoMode.exit();
         return;
@@ -711,6 +756,23 @@ async function boot() {
         photoMode.enter(camera, playerCar.pos, playerCar.yaw, settings.timeOfDay || 'day');
       }
     },
+    onTelemetryToggle: () => {
+      if (appState === 'menu' || photoMode.active) return;
+      hud.toggleTelemetry();
+    },
+    onQuickChat: (slot) => {
+      if (appState !== 'open_world' || paused) return;
+      const lines = [
+        'Seguimi in Horizon Valley!',
+        'Bella derapata!',
+        'Gara Drag 1/4 di Miglio all’Aeroporto?',
+        'Via! Tutti al massimo!'
+      ];
+      const msg = lines[slot - 1] || lines[0];
+      const sender = (career.profile.driverName || mp.driverName || 'PILOTA').toUpperCase();
+      hud.showQuickChat(sender, msg);
+      if (mp.isConnected) mp.sendChatMessage(msg);
+    },
     onInteract: () => {
       if (appState !== 'open_world' || !playerCar || !owEvents || paused) return;
       if (owEvents.nearbyPortal) {
@@ -767,6 +829,7 @@ async function boot() {
       saveSettings(settings);
       applyRendererQuality(true);
       openWorldScene?.setTimeOfDay(settings.timeOfDay || 'day', settings.weather);
+      hud.applyPreset(settings.hudPreset || 'horizon');
       if (appState === 'menu') {
         refreshShowroomCar(horizonUI.getSelectedTeam());
       }
@@ -783,16 +846,40 @@ async function boot() {
       sound.init();
       sound.setRadioStation(st);
     },
-    onRequestWebHID: () => input.requestWebHIDWheel()
+    onRequestWebHID: () => input.requestWebHIDWheel(),
+    onShowroomRev: () => {
+      sound.init();
+      sound.setMuted(settings.audioEnabled === false);
+      sound.playBackfirePops();
+      showroom.triggerForzavistaFlash();
+    }
   }, {
     name: gpuRendererName,
     isSoftware: isSoftwareRenderer
   });
 
-  // Pause & Finish Modal Buttons
+  // Pause, Live In-Game Settings & Finish Modal Buttons
+  const openInGameSettings = () => {
+    const modal = document.getElementById('fh4-ingame-settings-modal');
+    const host = document.getElementById('fh4-ingame-settings-host');
+    if (!modal || !host) return;
+    hud.setPaused(false);
+    horizonUI.renderSettingsInto(host, () => {
+      hud.applyPreset(settings.hudPreset || 'horizon');
+    });
+    modal.classList.remove('hidden');
+  };
+
   document.getElementById('fh4-pause-resume')?.addEventListener('click', () => {
     paused = false;
     hud.setPaused(false);
+  });
+  document.getElementById('fh4-pause-settings')?.addEventListener('click', () => {
+    openInGameSettings();
+  });
+  document.getElementById('fh4-ingame-settings-close')?.addEventListener('click', () => {
+    document.getElementById('fh4-ingame-settings-modal')?.classList.add('hidden');
+    hud.setPaused(true);
   });
   document.getElementById('fh4-pause-map')?.addEventListener('click', () => {
     hud.setPaused(false);
@@ -848,42 +935,57 @@ async function boot() {
   const camDesiredPosScratch = new THREE.Vector3();
   const camDesiredLookScratch = new THREE.Vector3();
 
-  // Smooth Chase / Hood / Bumper / Cockpit Camera updater
-  const updateDrivingCamera = (car: CarState, dt: number) => {
+  // Smooth, Render-Interpolated Chase / Hood / Bumper / Cockpit Camera (Zero launch micro-vibration!)
+  const updateDrivingCamera = (car: CarState, dt: number, renderAlpha = 1.0) => {
     const camId = CAM_MODES[activeCamIdx];
-    const sinY = Math.sin(car.yaw);
-    const cosY = Math.cos(car.yaw);
-    const speedNorm = THREE.MathUtils.clamp(Math.abs(car.speed) / 92, 0, 1);
-
-    let targetFov = 62 + speedNorm * 14;
-
-    if (camId === 'chase_far') {
-      const dist = 7.2 + speedNorm * 1.1;
-      const height = 2.4 + (car.airborne ? 0.6 : 0);
-      camDesiredPosScratch.set(car.pos.x - sinY * dist, car.pos.y + height, car.pos.z - cosY * dist);
-      camDesiredLookScratch.set(car.pos.x + sinY * 10, car.pos.y + 1.02, car.pos.z + cosY * 10);
-    } else if (camId === 'chase_close') {
-      const dist = 5.3 + speedNorm * 0.7;
-      camDesiredPosScratch.set(car.pos.x - sinY * dist, car.pos.y + 1.82, car.pos.z - cosY * dist);
-      camDesiredLookScratch.set(car.pos.x + sinY * 12, car.pos.y + 0.9, car.pos.z + cosY * 12);
-    } else if (camId === 'hood') {
-      camDesiredPosScratch.set(car.pos.x + sinY * 0.55, car.pos.y + 1.25, car.pos.z + cosY * 0.55);
-      camDesiredLookScratch.set(car.pos.x + sinY * 22, car.pos.y + 0.85, car.pos.z + cosY * 22);
-      targetFov = 68 + speedNorm * 12;
-    } else if (camId === 'bumper') {
-      camDesiredPosScratch.set(car.pos.x + sinY * 2.15, car.pos.y + 0.58, car.pos.z + cosY * 2.15);
-      camDesiredLookScratch.set(car.pos.x + sinY * 26, car.pos.y + 0.55, car.pos.z + cosY * 26);
-      targetFov = 74 + speedNorm * 12;
-    } else {
-      camDesiredPosScratch.set(car.pos.x - sinY * 0.15, car.pos.y + 1.08, car.pos.z - cosY * 0.15);
-      camDesiredLookScratch.set(car.pos.x + sinY * 24, car.pos.y + 0.92, car.pos.z + cosY * 24);
-      targetFov = 64 + speedNorm * 10;
+    const interpAlpha = THREE.MathUtils.clamp(renderAlpha, 0, 1);
+    let carX = car.pos.x;
+    let carY = car.pos.y;
+    let carZ = car.pos.z;
+    let carYaw = car.yaw;
+    if (car.prevPos && interpAlpha < 0.999 && car.prevPos.distanceToSquared(car.pos) < 400) {
+      carX = THREE.MathUtils.lerp(car.prevPos.x, car.pos.x, interpAlpha);
+      carY = THREE.MathUtils.lerp(car.prevPos.y, car.pos.y, interpAlpha);
+      carZ = THREE.MathUtils.lerp(car.prevPos.z, car.pos.z, interpAlpha);
+      const dyaw = Math.atan2(Math.sin(car.yaw - car.prevYaw), Math.cos(car.yaw - car.prevYaw));
+      carYaw = car.prevYaw + dyaw * interpAlpha;
     }
 
-    const stiffness = camId === 'chase_far' || camId === 'chase_close' ? 11.5 : 36.0;
+    const sinY = Math.sin(carYaw);
+    const cosY = Math.cos(carYaw);
+    const speedNorm = THREE.MathUtils.clamp(Math.abs(car.speed) / 92, 0, 1);
+    const fovMult = THREE.MathUtils.clamp((settings.speedFovIntensity ?? 0) / 100, 0, 1.5);
+    const distBoost = speedNorm * 0.75 * fovMult;
+
+    let targetFov = 62 + speedNorm * 12 * fovMult;
+
+    if (camId === 'chase_far') {
+      const dist = 7.2 + distBoost;
+      const height = 2.4 + (car.airborne ? 0.6 : 0);
+      camDesiredPosScratch.set(carX - sinY * dist, carY + height, carZ - cosY * dist);
+      camDesiredLookScratch.set(carX + sinY * 10, carY + 1.02, carZ + cosY * 10);
+    } else if (camId === 'chase_close') {
+      const dist = 5.3 + distBoost * 0.6;
+      camDesiredPosScratch.set(carX - sinY * dist, carY + 1.82, carZ - cosY * dist);
+      camDesiredLookScratch.set(carX + sinY * 12, carY + 0.9, carZ + cosY * 12);
+    } else if (camId === 'hood') {
+      camDesiredPosScratch.set(carX + sinY * 0.55, carY + 1.25, carZ + cosY * 0.55);
+      camDesiredLookScratch.set(carX + sinY * 22, carY + 0.85, carZ + cosY * 22);
+      targetFov = 68 + speedNorm * 10 * fovMult;
+    } else if (camId === 'bumper') {
+      camDesiredPosScratch.set(carX + sinY * 2.15, carY + 0.58, carZ + cosY * 2.15);
+      camDesiredLookScratch.set(carX + sinY * 26, carY + 0.55, carZ + cosY * 26);
+      targetFov = 74 + speedNorm * 10 * fovMult;
+    } else {
+      camDesiredPosScratch.set(carX - sinY * 0.15, carY + 1.08, carZ - cosY * 0.15);
+      camDesiredLookScratch.set(carX + sinY * 24, carY + 0.92, carZ + cosY * 24);
+      targetFov = 64 + speedNorm * 8 * fovMult;
+    }
+
+    const stiffness = camId === 'chase_far' || camId === 'chase_close' ? 14.0 : 42.0;
     const alpha = 1 - Math.exp(-dt * stiffness);
     camPosSmooth.lerp(camDesiredPosScratch, alpha);
-    camLookSmooth.lerp(camDesiredLookScratch, 1 - Math.exp(-dt * 16));
+    camLookSmooth.lerp(camDesiredLookScratch, 1 - Math.exp(-dt * 20));
 
     // Prevent camera from dipping below terrain in Open World!
     if (appState === 'open_world') {
@@ -893,7 +995,7 @@ async function boot() {
 
     camera.position.copy(camPosSmooth);
     camera.lookAt(camLookSmooth);
-    if (Math.abs(camera.fov - targetFov) > 0.15) {
+    if (Math.abs(camera.fov - targetFov) > 0.12) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);
       camera.updateProjectionMatrix();
     }
@@ -1095,6 +1197,28 @@ async function boot() {
         else { hud.hide(); photoMode.enter(camera, playerCar.pos, playerCar.yaw, settings.timeOfDay || 'day'); }
       }
     },
+    setMapLayer: (layer: 'road' | 'sputnik' | 'aerial3d') => worldMapUI.setLayerMode(layer),
+    setHudPreset: (preset: 'horizon' | 'classic' | 'f1' | 'minimal') => {
+      settings.hudPreset = preset;
+      hud.applyPreset(preset);
+      saveSettings(settings);
+    },
+    openPauseSettings: () => {
+      if (appState !== 'menu') {
+        paused = true;
+        openInGameSettings();
+      }
+    },
+    toggleTelemetry: () => hud.toggleTelemetry(),
+    buyAeroAndExhaust: () => {
+      const team = horizonUI.getSelectedTeam();
+      const upg = career.getUpgrades(team.id);
+      upg.aeroLevel = 2;
+      upg.exhaustLevel = 2;
+      career.save();
+      refreshShowroomCar(team);
+      if (horizonUI.isVisible()) horizonUI.renderActiveTab();
+    },
     setThumbStudio: (carId: string, bgHex = '#000000') => {
       thumbStudioLock = true;
       const team = TEAMS.find((t) => t.id === carId) || TEAMS[0];
@@ -1106,11 +1230,11 @@ async function boot() {
       showroom.setVisible(true, getHorizonEnv(), 'autumn');
       showroom.setReflectorEnabled(false);
       refreshShowroomCar(team);
-      // Hide stage scenery & turntable cylinder/ring so ONLY the 3D vehicle + studio lights render!
+      // Hide Pavilion arches & stage scenery so ONLY the 3D vehicle + studio lights render!
       showroom.group.children.forEach((ch) => {
         if ((ch as THREE.Light).isLight) {
           ch.visible = true;
-        } else if (ch.type === 'Group' && ch.position.lengthSq() < 0.01) {
+        } else if (ch.name === 'showroom_turntable') {
           ch.visible = true;
           ch.rotation.set(0, 0, 0);
           ch.children.forEach((sub) => {
@@ -1133,6 +1257,41 @@ async function boot() {
     driveForwardTest: (on: boolean) => {
       if (on) input.keys.add('KeyW');
       else input.keys.delete('KeyW');
+    },
+    driveReverseTest: (on: boolean) => {
+      if (on) input.keys.add('KeyS');
+      else input.keys.delete('KeyS');
+    },
+    teleportAlpine: () => {
+      if (playerCar) {
+        const y = worldNetwork.getGroundHeight(-110, 420, settings.season || 'autumn');
+        resetCarInOpenWorld(playerCar, new THREE.Vector3(-110, y, 420), -0.45);
+      }
+    },
+    stepPhysicsSim: (seconds: number) => {
+      if (appState !== 'open_world' || !playerCar || !owEvents) return null;
+      const season = settings.season || 'autumn';
+      const weatherWet = settings.weather === 'rain';
+      const queryFn = (x: number, z: number, y: number) =>
+        worldNetwork.queryWorld(x, z, y, season, weatherWet);
+      const step = GAME_CONSTANTS.FIXED_DT;
+      const steps = Math.max(1, Math.round(seconds / step));
+      for (let i = 0; i < steps; i++) {
+        input.applyToPlayer(playerCar, step, settings);
+        stepOpenWorldCarPhysics(playerCar, queryFn, settings, step, owEvents.controlsLocked);
+      }
+      if (playerVisual) {
+        updateCarVisuals(playerVisual, playerCar, step, performance.now(), false, 1.0);
+        updateDrivingCamera(playerCar, 0.25, 1.0);
+      }
+      return {
+        signedSpeedKmh: Math.round(playerCar.speed * 3.6),
+        absSpeedKmh: Math.round(Math.abs(playerCar.speed) * 3.6),
+        gear: playerCar.gear,
+        x: Number(playerCar.pos.x.toFixed(1)),
+        y: Number(playerCar.pos.y.toFixed(1)),
+        z: Number(playerCar.pos.z.toFixed(1))
+      };
     },
     driftTest: (on: boolean) => {
       if (on) { input.keys.add('KeyW'); input.keys.add('KeyA'); input.keys.add('Space'); }
@@ -1188,6 +1347,8 @@ async function boot() {
       }
     }
 
+    const userBloomMult = THREE.MathUtils.clamp((settings.bloomIntensity ?? 100) / 100, 0, 1.5);
+
     if (appState === 'menu') {
       if (nowMs - lastMenuFpsMs > 450) {
         lastMenuFpsMs = nowMs;
@@ -1196,7 +1357,7 @@ async function boot() {
       showroom.update(dt, nowMs);
       if (!isSoftwareRenderer && QUALITY_CONFIG[settings.quality].postProcessing) {
         const s = computeSunScreen(showroom.sunDir, 0.55);
-        postPipeline.updateDynamic(0, 0, false, 0.92, 0.85, s.x, s.y, s.vis);
+        postPipeline.updateDynamic(0, 0, false, 0.92 * userBloomMult, 0.85, s.x, s.y, s.vis);
       }
       renderFrame(dt);
       return;
@@ -1209,6 +1370,21 @@ async function boot() {
         renderFrame(dt);
         return;
       }
+    }
+
+    // Live 3D Aerial Satellite World Map Mode ("VISTA 3D LIVE") — sweeps the real 3D camera high above Horizon Valley!
+    if (aerialMapState.active && appState === 'open_world' && openWorldScene) {
+      const alt = THREE.MathUtils.clamp(95 / Math.max(0.14, aerialMapState.zoom), 105, 580);
+      const groundY = worldNetwork.getGroundHeight(aerialMapState.centerX, aerialMapState.centerZ, settings.season || 'autumn');
+      camera.fov = 50;
+      camera.position.set(aerialMapState.centerX, groundY + alt, aerialMapState.centerZ - alt * 0.42);
+      camera.lookAt(aerialMapState.centerX, groundY, aerialMapState.centerZ);
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      openWorldScene.update(dt * 0.4, camera.position);
+      renderFrame(dt);
+      worldMapUI.render();
+      return;
     }
 
     if (paused) {
@@ -1257,7 +1433,8 @@ async function boot() {
         lastBrakePopCheck = playerCar.throttleInput;
       }
 
-      updateCarVisuals(playerVisual, playerCar, dt, nowMs, CAM_MODES[activeCamIdx] === 'cockpit');
+      const owRenderAlpha = rewind.active ? 1.0 : THREE.MathUtils.clamp(physAccum / GAME_CONSTANTS.FIXED_DT, 0, 1);
+      updateCarVisuals(playerVisual, playerCar, dt, nowMs, CAM_MODES[activeCamIdx] === 'cockpit', owRenderAlpha);
       openWorldScene.update(dt, playerCar.pos);
 
       // Update Civilian Traffic + 6 Free-Roam Drivatars
@@ -1360,7 +1537,7 @@ async function boot() {
       sound.update(playerCar, allVfxCars);
 
       if (!photoMode.active) {
-        updateDrivingCamera(playerCar, dt);
+        updateDrivingCamera(playerCar, dt, owRenderAlpha);
         hud.updateTelemetry({
           player: playerCar,
           settings,
@@ -1431,10 +1608,11 @@ async function boot() {
         rewind.record(gpCars, sessionClock, dt);
       }
 
+      const gpRenderAlpha = rewind.active ? 1.0 : THREE.MathUtils.clamp(physAccum / GAME_CONSTANTS.FIXED_DT, 0, 1);
       const gpCockpit = CAM_MODES[activeCamIdx] === 'cockpit';
       for (const c of gpCars) {
         const vis = gpVisuals.get(c.id);
-        if (vis) updateCarVisuals(vis, c, dt, nowMs, c.isPlayer && gpCockpit);
+        if (vis) updateCarVisuals(vis, c, dt, nowMs, c.isPlayer && gpCockpit, gpRenderAlpha);
       }
 
       // Snap GP directional shadow smoothly around player car
@@ -1447,7 +1625,7 @@ async function boot() {
       sound.update(playerCar, gpCars);
 
       if (!photoMode.active) {
-        updateDrivingCamera(playerCar, dt);
+        updateDrivingCamera(playerCar, dt, gpRenderAlpha);
         hud.updateTelemetry({
           player: playerCar,
           settings,
@@ -1502,10 +1680,12 @@ async function boot() {
       }
     }
 
-    // Final High-FPS Render Pass with Live FH6 Golden-Hour Sun God-Rays & Anamorphic Glint
+    // Final High-FPS Render Pass with Live FH6 Golden-Hour Sun God-Rays & Granular User Bloom/Shake
     if (!isSoftwareRenderer && QUALITY_CONFIG[settings.quality].postProcessing) {
-      const spdNorm = playerCar ? THREE.MathUtils.clamp(Math.abs(playerCar.speed) / 96, 0, 1) : 0;
-      const shake = playerCar ? Math.max(playerCar.wallImpact, playerCar.carImpact) : 0;
+      const fxMult = THREE.MathUtils.clamp((settings.speedFovIntensity ?? 0) / 100, 0, 1.5);
+      const shakeMult = THREE.MathUtils.clamp((settings.cameraShakeIntensity ?? 0) / 100, 0, 1.5);
+      const spdNorm = playerCar ? THREE.MathUtils.clamp(Math.abs(playerCar.speed) / 96, 0, 1) * fxMult : 0;
+      const shake = playerCar ? Math.max(playerCar.wallImpact, playerCar.carImpact) * shakeMult : 0;
       const isNight = settings.timeOfDay === 'night' || (activeTrack ? activeTrack.skyUniforms.uNightFactor.value > 0.5 : false);
       const weatherSunMult = settings.weather === 'rain' ? 0.25 : settings.weather === 'overcast' ? 0.55 : 1.0;
       let sunX = 0.5;
@@ -1524,7 +1704,7 @@ async function boot() {
           sunVis = s.vis;
         }
       }
-      postPipeline.updateDynamic(spdNorm, shake, isNight, 1.0, 1.0, sunX, sunY, sunVis);
+      postPipeline.updateDynamic(spdNorm, shake, isNight, userBloomMult, 1.0, sunX, sunY, sunVis);
     }
     renderFrame(dt);
   };

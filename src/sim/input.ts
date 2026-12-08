@@ -45,6 +45,8 @@ export class InputManager {
   private onHorn?: () => void;
   private onRadioStation?: () => void;
   private onHeadToHead?: () => void;
+  private onTelemetryToggle?: () => void;
+  private onQuickChat?: (slot: 1 | 2 | 3 | 4) => void;
 
   constructor(callbacks: {
     onCameraCycle?: () => void;
@@ -63,6 +65,8 @@ export class InputManager {
     onHorn?: () => void;
     onRadioStation?: () => void;
     onHeadToHead?: () => void;
+    onTelemetryToggle?: () => void;
+    onQuickChat?: (slot: 1 | 2 | 3 | 4) => void;
   } = {}) {
     this.onCameraCycle = callbacks.onCameraCycle;
     this.onPause = callbacks.onPause;
@@ -80,6 +84,8 @@ export class InputManager {
     this.onHorn = callbacks.onHorn;
     this.onRadioStation = callbacks.onRadioStation;
     this.onHeadToHead = callbacks.onHeadToHead;
+    this.onTelemetryToggle = callbacks.onTelemetryToggle;
+    this.onQuickChat = callbacks.onQuickChat;
 
     window.addEventListener('keydown', (e) => {
       const tag = (document.activeElement?.tagName || '').toUpperCase();
@@ -104,13 +110,15 @@ export class InputManager {
         else if (e.code === 'Backspace' || e.code === 'KeyY') this.onRewind?.();
         else if (e.code === 'KeyM') this.onMapToggle?.();
         else if (e.code === 'KeyF') this.onPhotoMode?.();
+        else if (e.code === 'KeyL') this.onTelemetryToggle?.();
         else if (e.code === 'Enter') this.onInteract?.();
         else if (e.code === 'KeyT') this.onHorn?.();
         else if (e.code === 'KeyN') this.onRadioStation?.();
         else if (e.code === 'KeyX') this.onHeadToHead?.();
-        else if (e.code === 'Digit1') this.onRadioQuery?.(1);
-        else if (e.code === 'Digit2') this.onRadioQuery?.(2);
-        else if (e.code === 'Digit3') this.onRadioQuery?.(3);
+        else if (e.code === 'Digit1') { this.onRadioQuery?.(1); this.onQuickChat?.(1); }
+        else if (e.code === 'Digit2') { this.onRadioQuery?.(2); this.onQuickChat?.(2); }
+        else if (e.code === 'Digit3') { this.onRadioQuery?.(3); this.onQuickChat?.(3); }
+        else if (e.code === 'Digit4') { this.onQuickChat?.(4); }
       }
     });
 
@@ -220,8 +228,10 @@ export class InputManager {
     let targetBrake = down ? 1 : 0;
     let targetClutch = clutchKey ? 1 : 0;
     let targetSteer = (left ? 1 : 0) - (right ? 1 : 0);
-    let drs = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    let ers = isHorizonStyle ? drs : this.keys.has('Space');
+    // Authentic Forza Horizon realism: NO artificial Nitro/Boost in Open World road cars!
+    // Only F1 GP cars use real DRS (Shift) and ERS (Space) on Classic Circuits.
+    let drs = !isHorizonStyle && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'));
+    let ers = !isHorizonStyle && this.keys.has('Space');
     let targetHandbrake = isHorizonStyle && this.keys.has('Space') ? 1 : 0;
 
     if (this.keys.has('KeyE')) {

@@ -478,6 +478,7 @@ export interface OpenWorldSceneHandle {
   setGpsPath: (points: THREE.Vector3[]) => void;
   setRaceCheckpoints: (waypoints: Array<[number, number, number]>, activeIdx: number, colorHex?: string) => void;
   hideBonusBoard: (boardId: string) => void;
+  applyShadowQuality: (shadowQuality: 'off' | '1024' | '2048' | '4096') => void;
   update: (dt: number, playerPos: THREE.Vector3) => void;
   dispose: (scene: THREE.Scene) => void;
 }
@@ -492,11 +493,19 @@ export function buildOpenWorldScene(params: {
   smashedBoards?: Set<string>;
   envMap?: THREE.Texture | null;
   isSoftwareRenderer?: boolean;
+  vegetationDensity?: 'low' | 'medium' | 'high' | 'extreme';
+  shadowQuality?: 'off' | '1024' | '2048' | '4096';
 }): OpenWorldSceneHandle {
   const {
     scene, network, quality, season: initSeason, timeOfDay: initTod, weather: initWeather,
-    smashedBoards, envMap = null, isSoftwareRenderer = false
+    smashedBoards, envMap = null, isSoftwareRenderer = false,
+    vegetationDensity = 'high',
+    shadowQuality
   } = params;
+  network.clearObstacles();
+  const vegMult = vegetationDensity === 'low' ? 0.45 : vegetationDensity === 'medium' ? 0.75 : vegetationDensity === 'extreme' ? 1.45 : 1.0;
+  const effectiveShadowSize = shadowQuality === 'off' ? 0 : shadowQuality ? Number(shadowQuality) : (quality.shadows ? quality.shadowMapSize : 0);
+  const useShadows = effectiveShadowSize > 0 && !isSoftwareRenderer;
   const useGpuPbr = !isSoftwareRenderer && quality.shadows && Boolean(envMap);
   const group = new THREE.Group();
   let curSeason: SeasonType = initSeason;
@@ -593,19 +602,17 @@ export function buildOpenWorldScene(params: {
 
   const sunLight = new THREE.DirectionalLight('#ffdba8', 2.85);
   sunLight.position.set(140, 150, 220);
-  sunLight.castShadow = quality.shadows;
-  if (quality.shadows) {
-    sunLight.shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
-    sunLight.shadow.camera.near = 12;
-    sunLight.shadow.camera.far = 380;
-    const halfF = 62;
-    sunLight.shadow.camera.left = -halfF;
-    sunLight.shadow.camera.right = halfF;
-    sunLight.shadow.camera.top = halfF;
-    sunLight.shadow.camera.bottom = -halfF;
-    sunLight.shadow.bias = -0.00030;
-    sunLight.shadow.normalBias = 0.022;
-  }
+  sunLight.castShadow = useShadows;
+  sunLight.shadow.mapSize.set(Math.max(512, effectiveShadowSize || 1024), Math.max(512, effectiveShadowSize || 1024));
+  sunLight.shadow.camera.near = 12;
+  sunLight.shadow.camera.far = 380;
+  const halfF = 62;
+  sunLight.shadow.camera.left = -halfF;
+  sunLight.shadow.camera.right = halfF;
+  sunLight.shadow.camera.top = halfF;
+  sunLight.shadow.camera.bottom = -halfF;
+  sunLight.shadow.bias = -0.00030;
+  sunLight.shadow.normalBias = 0.022;
   group.add(sunLight);
   group.add(sunLight.target);
 
@@ -759,21 +766,7 @@ export function buildOpenWorldScene(params: {
       for (let i = 0; i < posAttr.count; i++) {
         const wx = posAttr.getX(i) + cx;
         const wz = posAttr.getZ(i) + cz;
-        let wy = network.getGroundHeight(wx, wz, 'autumn');
-        // Carve clean mountain roadbed beneath & adjacent to roads so coarse hillside
-        // triangles NEVER bridge over or clip through steep Alpine Pass asphalt!
-        const nr = network.findNearestRoad(wx, wz);
-        if (nr.seg) {
-          const hw = nr.seg.halfWidth;
-          if (nr.dist <= hw + 15) {
-            wy = Math.min(wy, nr.roadY - 0.62);
-          } else if (nr.dist < hw + 34) {
-            const t = (nr.dist - (hw + 15)) / 19;
-            const smooth = t * t * (3 - 2 * t);
-            const carvedY = nr.roadY - 0.62;
-            wy = Math.min(wy, carvedY * (1 - smooth) + wy * smooth);
-          }
-        }
+        const wy = network.getGroundHeight(wx, wz, 'autumn', true);
         posAttr.setXYZ(i, wx, wy, wz);
       }
       geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -1479,6 +1472,12 @@ export function buildOpenWorldScene(params: {
   if (flagClothInst.instanceColor) flagClothInst.instanceColor.needsUpdate = true;
   festivalGroup.add(flagPoleInst, flagClothInst);
 
+  // Register solid colliders for Festival Hub landmarks (Arch pillars, Concert Stage, Ferris Wheel base)
+  network.addCircleObstacle(-16.5, 65, 2.2);
+  network.addCircleObstacle(16.5, 65, 2.2);
+  network.addBoxObstacle(68, 55, 19.0, 10.0, 0);
+  network.addBoxObstacle(-68, 58, 10.5, 6.5, 0);
+
   group.add(festivalGroup);
 
   // ==================== 7. AIRPORT DRAG STRIP + CORRUGATED HANGARS + NHRA CHRISTMAS TREE ====================
@@ -1501,6 +1500,7 @@ export function buildOpenWorldScene(params: {
     propDummy.scale.set(1, 1, 1);
     propDummy.updateMatrix();
     hangarBodyInst.setMatrixAt(i, propDummy.matrix);
+    network.addBoxObstacle(845, hz, 22.5, 28.5, 0);
 
     propDummy.position.set(845, 17, hz);
     propDummy.updateMatrix();
@@ -1521,6 +1521,7 @@ export function buildOpenWorldScene(params: {
   const atcCap = new THREE.Mesh(new THREE.CylinderGeometry(8.2, 7.6, 1.2, 12), archSteelMat);
   atcCap.position.set(828, 42.1, -370);
   airportGroup.add(atcStem, atcCab, atcCap);
+  network.addCircleObstacle(828, -370, 5.8);
 
   // Authentic Matte-Black Steel NHRA Drag Christmas Tree at (752, 2, -402) with Hooded LED Lenses!
   const treeBase = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.7, 1.5), archSteelMat);
@@ -1532,6 +1533,7 @@ export function buildOpenWorldScene(params: {
   const treeTopBar = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.24, 0.55), neonGoldMat);
   treeTopBar.position.set(752, 8.15, -402);
   airportGroup.add(treeBase, treePost, treeBoard, treeTopBar);
+  network.addCircleObstacle(752, -402, 1.1);
 
   const bulbDefs: Array<{ key: string; y: number }> = [
     { key: 'stage', y: 7.45 },
@@ -1609,9 +1611,11 @@ export function buildOpenWorldScene(params: {
         propDummy.scale.setScalar(0);
       } else {
         const stack = col % 3 === 0 ? 2 : 1;
+        const rotY = (row % 2) * (Math.PI / 2);
         propDummy.position.set(cx, 1.65 + (stack === 2 ? 4.35 : 1.45), cz);
-        propDummy.rotation.set(0, (row % 2) * (Math.PI / 2), 0);
+        propDummy.rotation.set(0, rotY, 0);
         propDummy.scale.set(1, 1, 1);
+        network.addBoxObstacle(cx, cz, 6.4, 1.6, rotY);
       }
       propDummy.updateMatrix();
       containerMesh.setMatrixAt(cIdx, propDummy.matrix);
@@ -1630,14 +1634,63 @@ export function buildOpenWorldScene(params: {
     const boom = new THREE.Mesh(new THREE.BoxGeometry(46, 3.2, 3.8), craneMat);
     boom.position.set(1068, 37.5, cz);
     portGroup.add(tower, boom);
+    network.addBoxObstacle(1080, cz, 3.0, 3.0, 0);
   }
   group.add(portGroup);
 
+  // ==================== 8B. ALPINE WOODEN CHALETS & EMERALD LAKE WOODEN PIER ====================
+  const landmarkGroup = new THREE.Group();
+  const chaletWallMat = new THREE.MeshLambertMaterial({ color: '#b48a62' });
+  const chaletRoofMat = new THREE.MeshLambertMaterial({ color: '#4c2c24' });
+  const chaletWinMat = new THREE.MeshBasicMaterial({ color: '#ffd88a' });
+  const chaletSpots: Array<[number, number, number]> = [
+    [-640, 520, 0.45], [-810, 740, -0.3], [-480, 880, 0.9], [-980, 960, 1.2], [-340, 640, -0.6]
+  ];
+  for (const [chX, chZ, chYaw] of chaletSpots) {
+    if (network.findNearestRoad(chX, chZ).dist < 22) continue;
+    const chY = network.getGroundHeight(chX, chZ, 'autumn');
+    const chalet = new THREE.Group();
+    chalet.position.set(chX, chY - 0.6, chZ);
+    chalet.rotation.y = chYaw;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(11.5, 6.2, 8.8), chaletWallMat);
+    base.position.y = 3.1;
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(8.6, 4.2, 4), chaletRoofMat);
+    roof.rotation.y = Math.PI / 4;
+    roof.position.y = 8.1;
+    const winF = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.8), chaletWinMat);
+    winF.position.set(0, 3.2, 4.44);
+    chalet.add(base, roof, winF);
+    landmarkGroup.add(chalet);
+    network.addBoxObstacle(chX, chZ, 6.2, 4.8, chYaw);
+  }
+
+  // Scenic Emerald Lake Wooden Pier + Docked White Sailboats
+  const pierY = LAKE_WATER_Y + 0.95;
+  const pierDeck = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.45, 36), chaletWallMat);
+  pierDeck.position.set(LAKE_CENTER_X, pierY, LAKE_CENTER_Z + LAKE_RADIUS - 14);
+  landmarkGroup.add(pierDeck);
+  const boatHullMat = new THREE.MeshLambertMaterial({ color: '#f1f5f9' });
+  const boatSailMat = new THREE.MeshLambertMaterial({ color: '#fff7ed', side: THREE.DoubleSide });
+  for (const bx of [-6.5, 6.5]) {
+    const boat = new THREE.Group();
+    boat.position.set(LAKE_CENTER_X + bx, LAKE_WATER_Y + 0.55, LAKE_CENTER_Z + LAKE_RADIUS - 22);
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.1, 7.8), boatHullMat);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 8.2, 6), archSteelMat);
+    mast.position.y = 4.2;
+    const sail = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 6.2), boatSailMat);
+    sail.position.set(0, 4.4, 1.4);
+    sail.rotation.y = Math.PI / 2;
+    boat.add(hull, mast, sail);
+    landmarkGroup.add(boat);
+  }
+  group.add(landmarkGroup);
+
   // ==================== 9. PHOTOREALISTIC MULTI-BRANCH 3D FORESTS + BILLBOARD IMPOSTORS + ROCK BOULDERS ====================
-  const totalNearTrees = quality.treeMult > 0.7 ? 280 : quality.treeMult > 0.4 ? 180 : 60;
+  const baseNearTrees = quality.treeMult > 0.7 ? 280 : quality.treeMult > 0.4 ? 180 : 60;
+  const totalNearTrees = Math.max(40, Math.round(baseNearTrees * vegMult));
   const decidCap = Math.round(totalNearTrees * 0.55);
   const pineCap = totalNearTrees - decidCap;
-  const farBillboardCap = quality.treeMult > 0.45 ? 440 : 240;
+  const farBillboardCap = Math.max(120, Math.round((quality.treeMult > 0.45 ? 440 : 240) * vegMult));
 
   const decidTrunkGeo = buildBranchedTrunkGeo(false);
   const pineTrunkGeo = buildBranchedTrunkGeo(true);
@@ -1760,10 +1813,10 @@ export function buildOpenWorldScene(params: {
       if (Math.hypot(tx - LAKE_CENTER_X, tz - LAKE_CENTER_Z) < LAKE_RADIUS + 20) continue;
       if (network.findNearestRoad(tx, tz).dist < seg.halfWidth + 6.5) continue;
 
-      const ty = network.getGroundHeight(tx, tz, 'autumn');
+      const ty = network.getGroundHeight(tx, tz, 'autumn', true);
       const isAlpine = ty > 24 || getBiomeAt(tx, tz) === 'alpine';
       const scl = 0.96 + Math.abs(Math.sin(seed * 2.7)) * 0.62;
-      propDummy.position.set(tx, ty - 0.35, tz);
+      propDummy.position.set(tx, ty - 0.55, tz);
       propDummy.rotation.set(0, seed % 6.28, 0);
       propDummy.scale.set(scl, scl, scl);
       propDummy.updateMatrix();
@@ -1771,11 +1824,13 @@ export function buildOpenWorldScene(params: {
         pineTrunkInst.setMatrixAt(pinePlaced, propDummy.matrix);
         pineCanopyInst.setMatrixAt(pinePlaced, propDummy.matrix);
         pinePlaced++;
+        network.addCircleObstacle(tx, tz, 0.72 * scl);
       } else if (decidPlaced < decidCap) {
         decidTrunkInst.setMatrixAt(decidPlaced, propDummy.matrix);
         decidCanopyInst.setMatrixAt(decidPlaced, propDummy.matrix);
         decidSeeds.push(decidPlaced % 3);
         decidPlaced++;
+        network.addCircleObstacle(tx, tz, 0.72 * scl);
       }
     }
   }
@@ -1794,11 +1849,11 @@ export function buildOpenWorldScene(params: {
     if (Math.hypot(tx - LAKE_CENTER_X, tz - LAKE_CENTER_Z) < LAKE_RADIUS + 26) continue;
     if (network.findNearestRoad(tx, tz).dist < 22) continue;
 
-    const ty = network.getGroundHeight(tx, tz, 'autumn');
+    const ty = network.getGroundHeight(tx, tz, 'autumn', true);
     const isAlpine = ty > 28 || getBiomeAt(tx, tz) === 'alpine';
     const scl = 0.85 + Math.abs(Math.sin(seed * 2.3)) * 0.65;
 
-    propDummy.position.set(tx, ty - 0.35, tz);
+    propDummy.position.set(tx, ty - 0.55, tz);
     propDummy.rotation.set(0, seed % 6.28, 0);
     propDummy.scale.set(scl, scl, scl);
     propDummy.updateMatrix();
@@ -1828,9 +1883,9 @@ export function buildOpenWorldScene(params: {
     if (tx > 580 && tx < 960 && Math.abs(tz) < 520) continue;
     if (Math.hypot(tx - LAKE_CENTER_X, tz - LAKE_CENTER_Z) < LAKE_RADIUS + 34) continue;
     if (network.findNearestRoad(tx, tz).dist < 26) continue;
-    const ty = network.getGroundHeight(tx, tz, 'autumn');
+    const ty = network.getGroundHeight(tx, tz, 'autumn', true);
     const scl = 1.05 + Math.abs(Math.sin(seed * 2.1)) * 0.85;
-    propDummy.position.set(tx, ty - 0.4, tz);
+    propDummy.position.set(tx, ty - 0.65, tz);
     propDummy.rotation.set(0, seed % 6.28, 0);
     propDummy.scale.set(scl, scl, scl);
     propDummy.updateMatrix();
@@ -1860,7 +1915,7 @@ export function buildOpenWorldScene(params: {
   const fernSeeds: number[] = [];
 
   if (!isSoftwareRenderer && quality.shadows) {
-    const grassCap = quality.treeMult > 0.7 ? 2000 : 1000;
+    const grassCap = Math.max(250, Math.round((quality.treeMult > 0.7 ? 2000 : 1000) * vegMult));
     fastGrassGeo = buildFastGrassTuftGeo();
     wildGrassMat = new THREE.MeshLambertMaterial({
       color: '#d8e8a8',
@@ -1899,15 +1954,15 @@ export function buildOpenWorldScene(params: {
         for (let k = 0; k < 4 && gPlaced < grassCap; k++) {
           const seed = i * 29.7 + side * 13.1 + k * 5.9;
           const u = ((Math.sin(seed) * 43758.5) % 1 + 1) % 1;
-          const lat = seg.halfWidth + 1.35 + Math.abs(Math.sin(seed * 1.7)) * 9.2;
+          const lat = seg.halfWidth + 1.55 + Math.abs(Math.sin(seed * 1.7)) * 9.2;
           const gx = seg.x0 + (seg.x1 - seg.x0) * u + rx * side * lat;
           const gz = seg.z0 + (seg.z1 - seg.z0) * u + rz * side * lat;
           if (Math.hypot(gx, gz) < 166) continue;
           if (Math.hypot(gx - LAKE_CENTER_X, gz - LAKE_CENTER_Z) < LAKE_RADIUS + 14) continue;
-          if (network.findNearestRoad(gx, gz).dist < seg.halfWidth + 1.15) continue;
-          const gy = network.getGroundHeight(gx, gz, 'autumn');
+          if (network.findNearestRoad(gx, gz).dist < seg.halfWidth + 1.35) continue;
+          const gy = network.getGroundHeight(gx, gz, 'autumn', true);
           const gs = 0.72 + Math.abs(Math.sin(seed * 2.3)) * 0.62;
-          propDummy.position.set(gx, gy - 0.05, gz);
+          propDummy.position.set(gx, gy - 0.14, gz);
           propDummy.rotation.set(0, seed % 6.28, 0);
           propDummy.scale.set(gs * 1.15, gs, gs * 1.15);
           propDummy.updateMatrix();
@@ -1921,7 +1976,7 @@ export function buildOpenWorldScene(params: {
     group.add(grassInst);
 
     // 8-Tri Roadside Fern & Bracken Shrubs (matches FH6 Monza/Alpine verge richness!)
-    const fernCap = quality.treeMult > 0.7 ? 650 : 350;
+    const fernCap = Math.max(120, Math.round((quality.treeMult > 0.7 ? 650 : 350) * vegMult));
     fernGeo = buildFernBushGeo();
     fernInst = new THREE.InstancedMesh(fernGeo, decidCanopyMat, fernCap);
     const fStep = Math.max(1, Math.floor(segCount / Math.max(1, Math.floor(fernCap / 2))));
@@ -1934,15 +1989,15 @@ export function buildOpenWorldScene(params: {
         if (fernPlaced >= fernCap) break;
         const seed = i * 41.3 + side * 19.7;
         const u = ((Math.sin(seed) * 28311.3) % 1 + 1) % 1;
-        const lat = seg.halfWidth + 2.6 + Math.abs(Math.sin(seed * 1.9)) * 11.5;
+        const lat = seg.halfWidth + 2.8 + Math.abs(Math.sin(seed * 1.9)) * 11.5;
         const fx = seg.x0 + (seg.x1 - seg.x0) * u + rx * side * lat;
         const fz = seg.z0 + (seg.z1 - seg.z0) * u + rz * side * lat;
         if (Math.hypot(fx, fz) < 170) continue;
         if (Math.hypot(fx - LAKE_CENTER_X, fz - LAKE_CENTER_Z) < LAKE_RADIUS + 16) continue;
-        if (network.findNearestRoad(fx, fz).dist < seg.halfWidth + 2.0) continue;
-        const fy = network.getGroundHeight(fx, fz, 'autumn');
+        if (network.findNearestRoad(fx, fz).dist < seg.halfWidth + 2.2) continue;
+        const fy = network.getGroundHeight(fx, fz, 'autumn', true);
         const fs = 0.68 + Math.abs(Math.sin(seed * 2.7)) * 0.78;
-        propDummy.position.set(fx, fy - 0.12, fz);
+        propDummy.position.set(fx, fy - 0.22, fz);
         propDummy.rotation.set(0, seed % 6.28, 0);
         propDummy.scale.set(fs, fs * 0.86, fs);
         propDummy.updateMatrix();
@@ -2015,14 +2070,15 @@ export function buildOpenWorldScene(params: {
         rx = -1350 + Math.abs(Math.sin(seed) * 1050);
         rz = 260 + Math.abs(Math.cos(seed * 1.3) * 1150);
       }
-      if (network.findNearestRoad(rx, rz).dist < 24) continue;
-      const ry = network.getGroundHeight(rx, rz, 'autumn');
+      if (network.findNearestRoad(rx, rz).dist < 26) continue;
+      const ry = network.getGroundHeight(rx, rz, 'autumn', true);
       const s = 1.6 + Math.abs(Math.sin(seed * 2.1)) * 3.8;
-      propDummy.position.set(rx, ry - 0.6, rz);
+      propDummy.position.set(rx, ry - 1.15, rz);
       propDummy.rotation.set(0, seed % 6.28, 0);
       propDummy.scale.set(s, s * 0.72, s);
       propDummy.updateMatrix();
       boulderInst.setMatrixAt(bPlaced++, propDummy.matrix);
+      network.addCircleObstacle(rx, rz, s * 1.12);
     }
     boulderInst.count = bPlaced;
     boulderInst.instanceMatrix.needsUpdate = true;
@@ -2412,6 +2468,18 @@ export function buildOpenWorldScene(params: {
       boardPostsMesh.setMatrixAt(idx * 2 + 1, propDummy.matrix);
       boardPanelsMesh.instanceMatrix.needsUpdate = true;
       boardPostsMesh.instanceMatrix.needsUpdate = true;
+    },
+    applyShadowQuality(sq: 'off' | '1024' | '2048' | '4096') {
+      const sz = sq === 'off' ? 0 : Number(sq);
+      const enable = sz > 0 && !isSoftwareRenderer;
+      sunLight.castShadow = enable;
+      if (enable && sunLight.shadow.mapSize.x !== sz) {
+        sunLight.shadow.mapSize.set(sz, sz);
+        if (sunLight.shadow.map) {
+          sunLight.shadow.map.dispose();
+          sunLight.shadow.map = null;
+        }
+      }
     },
     update(dt: number, playerPos: THREE.Vector3) {
       animClock += dt;

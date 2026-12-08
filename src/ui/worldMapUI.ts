@@ -1,10 +1,9 @@
 /**
- * APEX HORIZON 2.0 — Full-Screen Interactive Forza Horizon Valley World Map [M]
- * Features:
- * - Pan & Zoom 2D tactical map of all 6 biomes + all roads + seasonal Emerald Lake
- * - Category Filters (Tutti / Eventi / PR Stunt / Drift / Drag / Tesori / Cartelli / Online)
- * - Live Player heading arrow, Live Online Convoy players, Drivatars, Active A* GPS Route
- * - Click any event, barn, or road to Set GPS Route, Fast Travel (CR), or Start Event Immediately!
+ * APEX HORIZON 2.4 — Multi-Layer Interactive World Map [M]
+ * 3 Selectable Map Layers:
+ *  1. STRADALE (Crisp Forza Vector Road Network)
+ *  2. SPUTNIK SATELLITE (Pre-Baked Orbital Relief Terrain + Biome Foliage + Tactical Crosshair Reticle & Coords)
+ *  3. VISTA 3D LIVE (Real-Time Overhead Photorealistic 3D Horizon Valley Camera + 3D-Projected Interactive Pins!)
  */
 import * as THREE from 'three';
 import type { SeasonType } from '../core/types';
@@ -13,11 +12,13 @@ import {
   LAKE_CENTER_X,
   LAKE_CENTER_Z,
   LAKE_RADIUS,
+  getBiomeAt,
   type WorldEventDef
 } from '../world/roadNetwork';
 import type { CareerManager } from '../core/progression';
 
 export type MapFilterId = 'all' | 'races' | 'pr' | 'drift' | 'drag' | 'collectibles' | 'online';
+export type MapLayerMode = 'road' | 'sputnik' | 'aerial3d';
 
 export interface OnlineMapPlayer {
   id: string;
@@ -29,19 +30,39 @@ export interface OnlineMapPlayer {
   isDrivatar?: boolean;
 }
 
+export interface Aerial3DMapState {
+  active: boolean;
+  centerX: number;
+  centerZ: number;
+  zoom: number;
+}
+
 export interface MapCallbacks {
   onSetGps: (x: number, z: number, label: string) => void;
   onFastTravel: (x: number, z: number, costCr: number) => boolean;
   onStartEvent: (ev: WorldEventDef) => void;
   onClose: () => void;
+  onAerial3DChange?: (state: Aerial3DMapState) => void;
+  project3DToScreen?: (wx: number, wy: number, wz: number) => [number, number] | null;
 }
+
+const BIOME_IT: Record<string, string> = {
+  festival: 'HORIZON FESTIVAL HUB',
+  highway: 'AUTOSTRADA 4 CORSIE',
+  airport: 'AEROPORTO & DRAG STRIP',
+  alpine: 'PASSO ALPINO',
+  port: 'PORTO INDUSTRIALE DRIFT',
+  lake_rally: 'LAGO SMERALDO'
+};
 
 export class HorizonWorldMapUI {
   private root: HTMLElement;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private inspector: HTMLElement;
+  private sputnikReadout: HTMLElement;
   private activeFilter: MapFilterId = 'all';
+  private layerMode: MapLayerMode = 'road';
 
   // Camera pan/zoom state in world coordinates
   private centerX = 0;
@@ -51,6 +72,11 @@ export class HorizonWorldMapUI {
   private dragStartX = 0;
   private dragStartY = 0;
   private dragMoved = false;
+  private hoverWorldX = 0;
+  private hoverWorldZ = 0;
+  private hoverScreenX = 0;
+  private hoverScreenY = 0;
+  private pointerInside = false;
 
   private selectedEvent: WorldEventDef | null = null;
   private selectedPoint: { x: number; z: number; title: string; subtitle: string } | null = null;
@@ -61,6 +87,10 @@ export class HorizonWorldMapUI {
   private season: SeasonType = 'autumn';
   private gpsRoute: THREE.Vector3[] = [];
   private onlinePlayers: OnlineMapPlayer[] = [];
+
+  // Pre-baked Sputnik orbital satellite canvas cached by season
+  private satCanvas: HTMLCanvasElement | null = null;
+  private satBakedSeason: SeasonType | null = null;
 
   constructor(
     private readonly network: HorizonWorldNetwork,
@@ -73,22 +103,33 @@ export class HorizonWorldMapUI {
     this.root.innerHTML = `
       <div class="fh4-map-topbar">
         <div class="fh4-map-brand">
-          <span class="fh4-map-kicker">HORIZON VALLEY • 3.2 × 3.2 KM</span>
+          <span class="fh4-map-kicker">HORIZON VALLEY · 3.2 × 3.2 KM</span>
           <h2>MAPPA DEL MONDO</h2>
         </div>
+
+        <div class="fh4-map-layers" id="fh4-map-layers">
+          <button class="fh4-layer-btn active" data-layer="road">STRADALE</button>
+          <button class="fh4-layer-btn" data-layer="sputnik">SPUTNIK SATELLITE</button>
+          <button class="fh4-layer-btn" data-layer="aerial3d">VISTA 3D LIVE</button>
+        </div>
+
         <div class="fh4-map-filters" id="fh4-map-filters">
           <button class="fh4-chip active" data-f="all">TUTTI</button>
-          <button class="fh4-chip" data-f="races">GARE & SCALATA</button>
+          <button class="fh4-chip" data-f="races">GARE</button>
           <button class="fh4-chip" data-f="pr">PR STUNT</button>
           <button class="fh4-chip" data-f="drift">DRIFT</button>
           <button class="fh4-chip" data-f="drag">DRAG</button>
-          <button class="fh4-chip" data-f="collectibles">TESORI & CARTELLI</button>
+          <button class="fh4-chip" data-f="collectibles">TESORI</button>
           <button class="fh4-chip" data-f="online">ONLINE</button>
         </div>
+
         <button class="fh4-btn-ghost" id="fh4-map-close">CHIUDI [M]</button>
       </div>
       <div class="fh4-map-body">
-        <canvas class="fh4-map-canvas" id="fh4-map-canvas"></canvas>
+        <div class="fh4-map-stage">
+          <canvas class="fh4-map-canvas" id="fh4-map-canvas"></canvas>
+          <div class="fh4-sputnik-readout hidden" id="fh4-sputnik-readout">SAT-ORBIT · X: 0m · Z: 0m · ALT: 2m</div>
+        </div>
         <aside class="fh4-map-inspector" id="fh4-map-inspector"></aside>
       </div>
       <div class="fh4-map-footer">
@@ -101,6 +142,7 @@ export class HorizonWorldMapUI {
     this.canvas = this.root.querySelector('#fh4-map-canvas') as HTMLCanvasElement;
     this.ctx = this.canvas.getContext('2d')!;
     this.inspector = this.root.querySelector('#fh4-map-inspector') as HTMLElement;
+    this.sputnikReadout = this.root.querySelector('#fh4-sputnik-readout') as HTMLElement;
 
     this.root.querySelector('#fh4-map-close')?.addEventListener('click', () => this.close());
     this.root.querySelectorAll<HTMLButtonElement>('#fh4-map-filters .fh4-chip').forEach((btn) => {
@@ -112,7 +154,40 @@ export class HorizonWorldMapUI {
       });
     });
 
+    this.root.querySelectorAll<HTMLButtonElement>('#fh4-map-layers .fh4-layer-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.setLayerMode((btn.dataset.layer as MapLayerMode) || 'road');
+      });
+    });
+
     this._bindCanvasEvents();
+  }
+
+  public setLayerMode(mode: MapLayerMode): void {
+    this.layerMode = mode;
+    this.root.querySelectorAll<HTMLButtonElement>('#fh4-map-layers .fh4-layer-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.layer === mode);
+    });
+    this.root.classList.toggle('map-aerial-3d', mode === 'aerial3d');
+    this.sputnikReadout.classList.toggle('hidden', mode === 'road');
+    if (mode === 'sputnik') {
+      this._ensureSatelliteTexture();
+    }
+    this._notifyAerial3D();
+    this.render();
+  }
+
+  public getLayerMode(): MapLayerMode {
+    return this.layerMode;
+  }
+
+  private _notifyAerial3D(): void {
+    this.callbacks.onAerial3DChange?.({
+      active: this.isOpen() && this.layerMode === 'aerial3d',
+      centerX: this.centerX,
+      centerZ: this.centerZ,
+      zoom: this.zoom
+    });
   }
 
   public isOpen(): boolean {
@@ -135,19 +210,37 @@ export class HorizonWorldMapUI {
     this.onlinePlayers = params.onlinePlayers;
     this.centerX = params.playerX * 0.45;
     this.centerZ = params.playerZ * 0.45;
+    this.hoverWorldX = params.playerX;
+    this.hoverWorldZ = params.playerZ;
 
     this.root.classList.remove('hidden');
+    this.root.classList.toggle('map-aerial-3d', this.layerMode === 'aerial3d');
     this._resize();
+    if (this.layerMode === 'sputnik') this._ensureSatelliteTexture();
+    this._notifyAerial3D();
     this._renderInspector();
     this.render();
   }
 
   public close(): void {
     this.root.classList.add('hidden');
+    this.root.classList.remove('map-aerial-3d');
+    this.callbacks.onAerial3DChange?.({
+      active: false,
+      centerX: this.centerX,
+      centerZ: this.centerZ,
+      zoom: this.zoom
+    });
     this.callbacks.onClose();
   }
 
-  public updateLiveState(playerX: number, playerZ: number, playerYaw: number, gpsRoute: THREE.Vector3[], onlinePlayers: OnlineMapPlayer[]): void {
+  public updateLiveState(
+    playerX: number,
+    playerZ: number,
+    playerYaw: number,
+    gpsRoute: THREE.Vector3[],
+    onlinePlayers: OnlineMapPlayer[]
+  ): void {
     this.playerX = playerX;
     this.playerZ = playerZ;
     this.playerYaw = playerYaw;
@@ -163,9 +256,16 @@ export class HorizonWorldMapUI {
   }
 
   private _worldToScreen(wx: number, wz: number): [number, number] {
+    if (this.layerMode === 'aerial3d' && this.callbacks.project3DToScreen) {
+      const wy = this.network.getGroundHeight(wx, wz, this.season);
+      const proj = this.callbacks.project3DToScreen(wx, wy + 2.5, wz);
+      if (proj) {
+        const rect = this.canvas.getBoundingClientRect();
+        return [proj[0] - rect.left, proj[1] - rect.top];
+      }
+    }
     const w = this.canvas.width;
     const h = this.canvas.height;
-    // +Z is North (Up on map), +X is East (Right on map)
     const sx = w * 0.5 + (wx - this.centerX) * this.zoom;
     const sy = h * 0.5 - (wz - this.centerZ) * this.zoom;
     return [sx, sy];
@@ -179,6 +279,99 @@ export class HorizonWorldMapUI {
     return [wx, wz];
   }
 
+  /**
+   * Generates a crisp 420×420 Orbital Sputnik Satellite Relief Texture from the actual
+   * Horizon Valley heightfield + directional hill-shading + seasonal biomes + Emerald Lake!
+   */
+  private _ensureSatelliteTexture(): void {
+    if (this.satCanvas && this.satBakedSeason === this.season) return;
+    const size = 420;
+    const span = 3400; // [-1700, +1700]
+    const c = this.satCanvas ?? document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const sctx = c.getContext('2d')!;
+    const img = sctx.createImageData(size, size);
+    const d = img.data;
+    const isWin = this.season === 'winter';
+    const isAut = this.season === 'autumn';
+    const isSpr = this.season === 'spring';
+
+    for (let py = 0; py < size; py++) {
+      const wz = (0.5 - py / size) * span;
+      for (let px = 0; px < size; px++) {
+        const wx = (px / size - 0.5) * span;
+        const h0 = this.network.getGroundHeight(wx, wz, this.season);
+        const hx = this.network.getGroundHeight(wx + 12, wz, this.season);
+        const hz = this.network.getGroundHeight(wx, wz + 12, this.season);
+        const slopeX = (hx - h0) / 12;
+        const slopeZ = (hz - h0) / 12;
+        // Directional orbital sunlight from NW
+        const shade = THREE.MathUtils.clamp(0.84 - slopeX * 0.55 + slopeZ * 0.45, 0.36, 1.32);
+
+        const dLake = Math.hypot(wx - LAKE_CENTER_X, wz - LAKE_CENTER_Z);
+        let r = 64, g = 92, b = 56;
+
+        if (dLake < LAKE_RADIUS + 8) {
+          const depth = 1 - dLake / (LAKE_RADIUS + 8);
+          if (isWin) {
+            r = 165 + depth * 40;
+            g = 208 + depth * 32;
+            b = 238 + depth * 15;
+          } else {
+            r = 14 + (1 - depth) * 24;
+            g = 78 + (1 - depth) * 52;
+            b = 104 + (1 - depth) * 44;
+          }
+        } else {
+          const biome = getBiomeAt(wx, wz);
+          const fbm =
+            Math.sin(wx * 0.0083 + wz * 0.0041) * 0.45 +
+            Math.cos(wx * 0.0147 - wz * 0.0193) * 0.30 +
+            Math.sin(wx * 0.0371 + wz * 0.0289) * 0.16 +
+            Math.cos(wx * 0.071 - wz * 0.064) * 0.09;
+          const grain = fbm * 15;
+          if (isWin) {
+            r = 178 + grain; g = 192 + grain; b = 208 + grain;
+          } else if (biome === 'alpine' || h0 > 34) {
+            const snowCap = THREE.MathUtils.clamp((h0 - 52) / 36, 0, 1);
+            r = THREE.MathUtils.lerp(98, 210, snowCap) + grain * 0.7;
+            g = THREE.MathUtils.lerp(102, 218, snowCap) + grain * 0.7;
+            b = THREE.MathUtils.lerp(98, 228, snowCap) + grain * 0.7;
+          } else if (biome === 'airport' || biome === 'port') {
+            r = 76 + grain * 0.4; g = 82 + grain * 0.4; b = 88 + grain * 0.4;
+          } else if (biome === 'festival') {
+            r = 88 + grain * 0.6; g = 94 + grain * 0.6; b = 78 + grain * 0.6;
+          } else if (isAut) {
+            const autBlend = THREE.MathUtils.clamp((fbm + 0.35) * 0.85, 0, 1);
+            r = THREE.MathUtils.lerp(66, 134, autBlend) + grain * 0.4;
+            g = THREE.MathUtils.lerp(92, 86, autBlend) + grain * 0.4;
+            b = THREE.MathUtils.lerp(48, 42, autBlend) + grain * 0.4;
+          } else if (isSpr) {
+            r = 62 + grain * 0.7; g = 112 + grain * 0.7; b = 58 + grain * 0.7;
+          } else {
+            r = 72 + grain * 0.7; g = 104 + grain * 0.7; b = 54 + grain * 0.7;
+          }
+
+          // Topographic contour ring every 16m of altitude
+          if (Math.abs(h0 % 16) < 0.75) {
+            r *= 0.84; g *= 0.84; b *= 0.84;
+          }
+          r *= shade; g *= shade; b *= shade;
+        }
+
+        const idx = (py * size + px) * 4;
+        d[idx] = THREE.MathUtils.clamp(Math.round(r), 0, 255);
+        d[idx + 1] = THREE.MathUtils.clamp(Math.round(g), 0, 255);
+        d[idx + 2] = THREE.MathUtils.clamp(Math.round(b), 0, 255);
+        d[idx + 3] = 255;
+      }
+    }
+    sctx.putImageData(img, 0, 0);
+    this.satCanvas = c;
+    this.satBakedSeason = this.season;
+  }
+
   private _bindCanvasEvents(): void {
     this.canvas.addEventListener('mousedown', (e) => {
       this.dragging = true;
@@ -186,8 +379,28 @@ export class HorizonWorldMapUI {
       this.dragStartX = e.clientX;
       this.dragStartY = e.clientY;
     });
+    this.canvas.addEventListener('mouseleave', () => {
+      this.pointerInside = false;
+      if (this.isOpen() && this.layerMode !== 'road') this.render();
+    });
     window.addEventListener('mousemove', (e) => {
-      if (!this.dragging) return;
+      const rect = this.canvas.getBoundingClientRect();
+      if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+        this.pointerInside = true;
+        this.hoverScreenX = e.clientX - rect.left;
+        this.hoverScreenY = e.clientY - rect.top;
+        const [wx, wz] = this._screenToWorld(this.hoverScreenX, this.hoverScreenY);
+        this.hoverWorldX = wx;
+        this.hoverWorldZ = wz;
+      }
+
+      if (!this.dragging) {
+        if (this.isOpen() && this.layerMode !== 'road') {
+          this._updateSputnikReadout();
+          this.render();
+        }
+        return;
+      }
       const dx = e.clientX - this.dragStartX;
       const dy = e.clientY - this.dragStartY;
       if (Math.hypot(dx, dy) > 4) this.dragMoved = true;
@@ -197,6 +410,8 @@ export class HorizonWorldMapUI {
       this.centerZ += dy / this.zoom;
       this.centerX = THREE.MathUtils.clamp(this.centerX, -1550, 1550);
       this.centerZ = THREE.MathUtils.clamp(this.centerZ, -1550, 1550);
+      this._notifyAerial3D();
+      this._updateSputnikReadout();
       this.render();
     });
     window.addEventListener('mouseup', () => {
@@ -206,6 +421,7 @@ export class HorizonWorldMapUI {
       e.preventDefault();
       const mult = e.deltaY < 0 ? 1.15 : 0.87;
       this.zoom = THREE.MathUtils.clamp(this.zoom * mult, 0.14, 0.95);
+      this._notifyAerial3D();
       this.render();
     }, { passive: false });
 
@@ -216,9 +432,8 @@ export class HorizonWorldMapUI {
       const sy = e.clientY - rect.top;
       const [wx, wz] = this._screenToWorld(sx, sy);
 
-      // Check closest visible event within 22px
       let hitEv: WorldEventDef | null = null;
-      let hitDist = 24;
+      let hitDist = 26;
       for (const ev of this.network.events) {
         if (!this._passesFilter(ev)) continue;
         const [ex, ey] = this._worldToScreen(ev.x, ev.z);
@@ -244,6 +459,15 @@ export class HorizonWorldMapUI {
       this._renderInspector();
       this.render();
     });
+  }
+
+  private _updateSputnikReadout(): void {
+    const tx = this.pointerInside ? this.hoverWorldX : this.centerX;
+    const tz = this.pointerInside ? this.hoverWorldZ : this.centerZ;
+    const alt = Math.round(this.network.getGroundHeight(tx, tz, this.season));
+    const bio = BIOME_IT[getBiomeAt(tx, tz)] || 'HORIZON VALLEY';
+    const tag = this.layerMode === 'aerial3d' ? 'DRONE 3D LIVE' : 'SPUTNIK ORBITAL';
+    this.sputnikReadout.textContent = `${tag} · X: ${Math.round(tx)}m · Z: ${Math.round(tz)}m · ALT: ${alt}m · ${bio}`;
   }
 
   private _passesFilter(ev: WorldEventDef): boolean {
@@ -324,18 +548,17 @@ export class HorizonWorldMapUI {
       return;
     }
 
-    // Default Overview Panel: Quick Jump to all 6 Biomes!
     this.inspector.innerHTML = `
       <div class="fh4-map-card">
         <div class="fh4-map-tag" style="background:#ff1464">HORIZON VALLEY</div>
         <h3>ESPLORA I 6 BIOMI</h3>
-        <p class="fh4-map-sub">Clicca un'icona sulla mappa o scegli una destinazione rapida:</p>
+        <p class="fh4-map-sub">Scegli vista Stradale, Sputnik Satellite o Vista 3D Live e clicca una destinazione:</p>
         <div class="fh4-map-biome-list">
           <button class="fh4-biome-btn" data-x="0" data-z="20">Festival Central Hub</button>
-          <button class="fh4-biome-btn" data-x="760" data-z="-410">Aeroporto & Drag Strip</button>
+          <button class="fh4-biome-btn" data-x="760" data-z="-410">Aeroporto &amp; Drag Strip</button>
           <button class="fh4-biome-btn" data-x="-110" data-z="420">Passo Alpino (12 Tornanti)</button>
           <button class="fh4-biome-btn" data-x="420" data-z="-615">Industrial Port Drift Park</button>
-          <button class="fh4-biome-btn" data-x="-340" data-z="-180">Lago Smeraldo & Dirt Rally</button>
+          <button class="fh4-biome-btn" data-x="-340" data-z="-180">Lago Smeraldo &amp; Dirt Rally</button>
           <button class="fh4-biome-btn" data-x="0" data-z="-620">Autostrada 4 Corsie</button>
         </div>
       </div>
@@ -347,6 +570,7 @@ export class HorizonWorldMapUI {
         this.callbacks.onSetGps(bx, bz, btn.textContent || 'GPS');
         this.centerX = bx;
         this.centerZ = bz;
+        this._notifyAerial3D();
         this.render();
       });
     });
@@ -356,48 +580,81 @@ export class HorizonWorldMapUI {
     const ctx = this.ctx;
     const w = this.canvas.width;
     const h = this.canvas.height;
+    ctx.clearRect(0, 0, w, h);
 
-    // 1. Clean Forza Map Background tinted subtly by season
-    ctx.fillStyle = this.season === 'winter' ? '#1c2a3a' : this.season === 'autumn' ? '#1b2028' : '#162126';
-    ctx.fillRect(0, 0, w, h);
+    if (this.layerMode === 'road') {
+      // 1A. Clean Forza Vector Road Background
+      ctx.fillStyle = this.season === 'winter' ? '#1c2a3a' : this.season === 'autumn' ? '#1b2028' : '#162126';
+      ctx.fillRect(0, 0, w, h);
 
-    // Subtle topographic grid
-    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
-    ctx.lineWidth = 1;
-    for (let gx = -1600; gx <= 1600; gx += 400) {
-      const [sx] = this._worldToScreen(gx, 0);
-      ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, h); ctx.stroke();
-    }
-    for (let gz = -1600; gz <= 1600; gz += 400) {
-      const [, sy] = this._worldToScreen(0, gz);
-      ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(w, sy); ctx.stroke();
-    }
+      ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+      ctx.lineWidth = 1;
+      for (let gx = -1600; gx <= 1600; gx += 400) {
+        const [sx] = this._worldToScreen(gx, 0);
+        ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, h); ctx.stroke();
+      }
+      for (let gz = -1600; gz <= 1600; gz += 400) {
+        const [, sy] = this._worldToScreen(0, gz);
+        ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(w, sy); ctx.stroke();
+      }
 
-    // 2. Emerald Lake (Icy white-blue in Winter!)
-    const [lx, ly] = this._worldToScreen(LAKE_CENTER_X, LAKE_CENTER_Z);
-    ctx.fillStyle = this.season === 'winter' ? 'rgba(186,230,253,0.48)' : 'rgba(14,116,144,0.52)';
-    ctx.beginPath();
-    ctx.arc(lx, ly, LAKE_RADIUS * this.zoom, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = this.season === 'winter' ? '#bae6fd' : '#38bdf8';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // 3. Draw All Roads (grouped by surface style)
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (const seg of this.network.segments) {
-      const [x0, y0] = this._worldToScreen(seg.x0, seg.z0);
-      const [x1, y1] = this._worldToScreen(seg.x1, seg.z1);
-      ctx.strokeStyle = seg.surface === 'dirt' ? '#b8864c' : seg.surface === 'concrete' ? '#94a3b8' : '#e2e8f0';
-      ctx.lineWidth = Math.max(2, seg.halfWidth * this.zoom * 1.45);
+      const [lx, ly] = this._worldToScreen(LAKE_CENTER_X, LAKE_CENTER_Z);
+      ctx.fillStyle = this.season === 'winter' ? 'rgba(186,230,253,0.48)' : 'rgba(14,116,144,0.52)';
       ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
+      ctx.arc(lx, ly, LAKE_RADIUS * this.zoom, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = this.season === 'winter' ? '#bae6fd' : '#38bdf8';
+      ctx.lineWidth = 2;
       ctx.stroke();
+    } else if (this.layerMode === 'sputnik') {
+      // 1B. Sputnik Orbital Satellite Relief Map!
+      this._ensureSatelliteTexture();
+      ctx.fillStyle = '#0c1118';
+      ctx.fillRect(0, 0, w, h);
+      if (this.satCanvas) {
+        const [x0, y0] = this._worldToScreen(-1700, 1700);
+        const [x1, y1] = this._worldToScreen(1700, -1700);
+        ctx.drawImage(this.satCanvas, x0, y0, x1 - x0, y1 - y0);
+      }
+      // Subtle orbital scan grid overlay
+      ctx.strokeStyle = 'rgba(0, 212, 255, 0.10)';
+      ctx.lineWidth = 1;
+      for (let gx = -1600; gx <= 1600; gx += 400) {
+        const [sx] = this._worldToScreen(gx, 0);
+        ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, h); ctx.stroke();
+      }
+      for (let gz = -1600; gz <= 1600; gz += 400) {
+        const [, sy] = this._worldToScreen(0, gz);
+        ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(w, sy); ctx.stroke();
+      }
+    }
+    // Note: in 'aerial3d' mode, canvas stays transparent so the LIVE 3D Three.js world shines through!
+
+    // 2. Draw Roads in Road & Sputnik modes (light translucent GPS overlay in 3D mode)
+    if (this.layerMode !== 'aerial3d') {
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const seg of this.network.segments) {
+        const [x0, y0] = this._worldToScreen(seg.x0, seg.z0);
+        const [x1, y1] = this._worldToScreen(seg.x1, seg.z1);
+        ctx.strokeStyle = this.layerMode === 'sputnik'
+          ? (seg.surface === 'dirt' ? 'rgba(217,154,84,0.88)' : seg.surface === 'concrete' ? 'rgba(203,213,225,0.92)' : 'rgba(30,36,48,0.92)')
+          : (seg.surface === 'dirt' ? '#b8864c' : seg.surface === 'concrete' ? '#94a3b8' : '#e2e8f0');
+        ctx.lineWidth = Math.max(2, seg.halfWidth * this.zoom * (this.layerMode === 'sputnik' ? 1.55 : 1.45));
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+
+        if (this.layerMode === 'sputnik' && seg.surface === 'asphalt') {
+          ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+          ctx.lineWidth = Math.max(0.8, seg.halfWidth * this.zoom * 0.18);
+          ctx.stroke();
+        }
+      }
     }
 
-    // 4. Active Cyan A* GPS Route Line
+    // 3. Active Cyan A* GPS Route Line
     if (this.gpsRoute.length > 1) {
       ctx.strokeStyle = '#00d4ff';
       ctx.lineWidth = Math.max(3.5, 5.5 * this.zoom * 3);
@@ -410,7 +667,7 @@ export class HorizonWorldMapUI {
       ctx.stroke();
     }
 
-    // 5. Biome Region Labels
+    // 4. Biome Region Labels
     const biomeLabels: Array<[string, number, number]> = [
       ['HORIZON FESTIVAL', 0, 190],
       ['AIRPORT DRAG STRIP', 760, 0],
@@ -421,13 +678,19 @@ export class HorizonWorldMapUI {
     ];
     ctx.font = '800 11px "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255,255,255,0.52)';
+    ctx.fillStyle = this.layerMode === 'road' ? 'rgba(255,255,255,0.52)' : 'rgba(255,255,255,0.88)';
     for (const [lbl, bx, bz] of biomeLabels) {
       const [sx, sy] = this._worldToScreen(bx, bz);
+      if (this.layerMode !== 'road') {
+        ctx.fillStyle = 'rgba(8,12,20,0.62)';
+        const tw = ctx.measureText(lbl).width + 12;
+        ctx.fillRect(sx - tw * 0.5, sy - 11, tw, 16);
+        ctx.fillStyle = '#f8fafc';
+      }
       ctx.fillText(lbl, sx, sy);
     }
 
-    // 6. Collectibles: Bonus Boards & Barn Finds
+    // 5. Collectibles: Bonus Boards & Barn Finds
     if (this.activeFilter === 'all' || this.activeFilter === 'collectibles') {
       for (const bd of this.network.bonusBoards) {
         const smashed = this.career.profile.smashedBoardIds.includes(bd.id);
@@ -449,13 +712,13 @@ export class HorizonWorldMapUI {
       }
     }
 
-    // 7. 18 Event & PR Stunt Pins
+    // 6. 18 Event & PR Stunt Pins
     for (const ev of this.network.events) {
       if (!this._passesFilter(ev)) continue;
       const [ex, ey] = this._worldToScreen(ev.x, ev.z);
       const isSel = this.selectedEvent?.id === ev.id;
       ctx.beginPath();
-      ctx.arc(ex, ey, isSel ? 12 : 8.5, 0, Math.PI * 2);
+      ctx.arc(ex, ey, isSel ? 12 : 9, 0, Math.PI * 2);
       ctx.fillStyle = ev.color;
       ctx.fill();
       ctx.lineWidth = isSel ? 3 : 2;
@@ -476,7 +739,7 @@ export class HorizonWorldMapUI {
       ctx.fillText(shortCode, ex, ey + 3);
     }
 
-    // 8. Live Online Convoy Players & Free-Roam Drivatars
+    // 7. Live Online Convoy Players & Free-Roam Drivatars
     if (this.activeFilter === 'all' || this.activeFilter === 'online') {
       for (const p of this.onlinePlayers) {
         const [px, py] = this._worldToScreen(p.x, p.z);
@@ -495,7 +758,7 @@ export class HorizonWorldMapUI {
       }
     }
 
-    // 9. Local Player Heading Arrow
+    // 8. Local Player Heading Arrow
     const [plx, ply] = this._worldToScreen(this.playerX, this.playerZ);
     ctx.save();
     ctx.translate(plx, ply);
@@ -512,5 +775,25 @@ export class HorizonWorldMapUI {
     ctx.fill();
     ctx.stroke();
     ctx.restore();
+
+    // 9. Sputnik Tactical Crosshair Reticle + Range Ring!
+    if (this.layerMode === 'sputnik' || this.layerMode === 'aerial3d') {
+      const rx = this.pointerInside ? this.hoverScreenX : w * 0.5;
+      const ry = this.pointerInside ? this.hoverScreenY : h * 0.5;
+      ctx.save();
+      ctx.strokeStyle = this.layerMode === 'sputnik' ? 'rgba(0, 212, 255, 0.72)' : 'rgba(255, 20, 100, 0.75)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(rx, ry, 24, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(rx - 38, ry); ctx.lineTo(rx - 10, ry);
+      ctx.moveTo(rx + 10, ry); ctx.lineTo(rx + 38, ry);
+      ctx.moveTo(rx, ry - 38); ctx.lineTo(rx, ry - 10);
+      ctx.moveTo(rx, ry + 10); ctx.lineTo(rx, ry + 38);
+      ctx.stroke();
+      ctx.restore();
+      this._updateSputnikReadout();
+    }
   }
 }

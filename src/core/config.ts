@@ -1578,23 +1578,26 @@ export const DEFAULT_SETTINGS: GameSettings = {
 
   // 1. Graphics & Photorealism Post-Processing
   resolutionScale: 100,
-  shadowQuality: '1024',
+  shadowQuality: '2048',
   envReflectionIntensity: 145,
-  bloomIntensity: 85,
-  exposure: 104,
+  bloomIntensity: 100,
+  exposure: 106,
   smaaEnabled: false,
   vignetteIntensity: 26,
   particleDensity: 'high',
   adaptiveFpsGovernor: true,
+  vegetationDensity: 'high',
+  reflectionQuality: 'ultra',
+  anisotropy: 8,
 
-  // 2. Camera & Cockpit
+  // 2. Camera & Cockpit (Zero micro-vibration by default!)
   fovOffset: 0,
-  speedFovIntensity: 100,
+  speedFovIntensity: 0,
   seatHeightCm: 0,
   seatForeAftCm: 0,
   cameraPitchDeg: 0,
-  cameraShakeIntensity: 100,
-  horizonRollIntensity: 65,
+  cameraShakeIntensity: 0,
+  horizonRollIntensity: 0,
   hideHalo: false,
   showProximityRadar: true,
 
@@ -1654,7 +1657,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   customLiveryStyle: 'stock',
   customRimColor: '',
 
-  // 6. APEX HORIZON 2.0 Settings
+  // 6. APEX HORIZON 2.4 Settings
   season: 'autumn',
   rewindEnabled: true,
   driftAssist: true,

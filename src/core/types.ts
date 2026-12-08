@@ -354,10 +354,13 @@ export interface GameSettings {
   showFps?: boolean;
   audioEnabled?: boolean;
   speedUnits?: 'kmh' | 'mph';
-  hudPreset?: 'horizon' | 'f1' | 'minimal';
+  hudPreset?: 'horizon' | 'classic' | 'f1' | 'minimal';
   customPlateText?: string;
   underglowColor?: string;
   radioStation?: 'off' | 'pulse' | 'bass' | 'synth';
+  vegetationDensity?: 'low' | 'medium' | 'high' | 'extreme';
+  reflectionQuality?: 'off' | 'low' | 'high' | 'ultra';
+  anisotropy?: 1 | 4 | 8 | 16;
 }
 
 export interface TelemetryTracePoint {
@@ -641,6 +644,8 @@ export interface PRStuntRecord {
 export interface CareerProfileV2 {
   version: 2;
   driverName: string;
+  avatarId?: string;
+  avatarColor?: string;
   credits: number;
   xp: number;
   level: number;

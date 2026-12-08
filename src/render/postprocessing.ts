@@ -199,6 +199,10 @@ export class PostProcessPipeline {
     }
   }
 
+  setExposure(exposure: number): void {
+    this.renderer.toneMappingExposure = THREE.MathUtils.clamp(exposure, 0.72, 1.45);
+  }
+
   updateDynamic(
     speedNorm: number,
     impactShake: number,
@@ -217,7 +221,7 @@ export class PostProcessPipeline {
     }
     if (this.bloomEffect) {
       const base = this.isLinearHdr ? (isNight ? 0.62 : 0.40) : (isNight ? 0.52 : 0.32);
-      this.bloomEffect.intensity = base * bloomMult;
+      this.bloomEffect.intensity = Math.max(0, base * bloomMult);
     }
   }
 

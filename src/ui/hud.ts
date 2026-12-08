@@ -1,10 +1,10 @@
 /**
- * APEX HORIZON 2.0 — Ultra-Clean, Zero-Blur, High-FPS Forza Horizon 4 + GP Unified HUD
- * - Rotating Open-World GPS Minimap (Roads, Emerald Lake, Events, Online Convoy Players, Cyan GPS)
- * - Live Skill Chain Banner (x1.0 - x10.0) & PR Stunt / Barn Find / Bonus Board 3-Star Toasts
- * - Active Event Telemetry (Airport Drag Christmas Tree, Drift Zone, Hillclimb Sectors, H2H)
- * - Crisp Forza Tachometer Arc + Digital Speedo + Surface & Drift Telemetry
- * - Classic GP Race HUD (Start Lights, Timing Tower, Position, Lap, Finish Podium)
+ * APEX HORIZON 2.4 — Ultra-Clean, Zero-Blur, Multi-Style Forza Horizon + Classic Motorsport HUD
+ * - 4 Selectable HUD Styles: HORIZON, CLASSICO (Detailed Analog Dial + 15 Shift LEDs + Pedal Bars + G-Force), F1, MINIMALE
+ * - Zero artificial Open World Nitro/Boost (DRS bar shown strictly for Classic GP F1 cars!)
+ * - Authentic Forza Live Telemetry Drawer ([L]: Power CV, RPM, G-Force, Tire Temp, Slip, Surface Grip)
+ * - Forza Link Quick-Chat Convoy Toasts ([1-4])
+ * - Rotating Open-World GPS Minimap & Classic GP Timing Tower
  */
 import * as THREE from 'three';
 import type {
@@ -24,6 +24,8 @@ import {
 } from '../world/roadNetwork';
 import type { ActiveEventHUDState, WorldToastEvent } from '../world/openWorldEvents';
 import type { OnlineMapPlayer } from './worldMapUI';
+
+export type HudPresetId = 'horizon' | 'classic' | 'f1' | 'minimal';
 
 export function formatTime(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return '--:--.---';
@@ -76,6 +78,7 @@ export class HorizonHUD {
   private unitEl: HTMLElement;
   private gearEl: HTMLElement;
   private surfaceEl: HTMLElement;
+  private drsBarEl: HTMLElement;
   private boostFillEl: HTMLElement;
   private driftPillEl: HTMLElement;
   private biomeEl: HTMLElement;
@@ -83,6 +86,31 @@ export class HorizonHUD {
   private fpsEl: HTMLElement;
   private convoyPillEl: HTMLElement;
   private crMiniEl: HTMLElement;
+
+  // Classic / F1 Detailed HUD nodes
+  private rpmLedsWrap: HTMLElement;
+  private rpmLedNodes: HTMLElement[] = [];
+  private classicPedalsWrap: HTMLElement;
+  private thrBarEl: HTMLElement;
+  private brkBarEl: HTMLElement;
+  private gforceEl: HTMLElement;
+  private tireTempEl: HTMLElement;
+
+  // Forza Live Telemetry Drawer ([L])
+  private telemetryDrawer: HTMLElement;
+  private telemetryOpen = false;
+  private telSurfaceEl: HTMLElement;
+  private telHpEl: HTMLElement;
+  private telRpmEl: HTMLElement;
+  private telGEl: HTMLElement;
+  private telTempEl: HTMLElement;
+  private telThrEl: HTMLElement;
+  private telBrkEl: HTMLElement;
+  private telSlipEl: HTMLElement;
+
+  // Quick-Chat Toast
+  private quickChatEl: HTMLElement;
+  private quickChatTimer = 0;
 
   private skillWrapEl: HTMLElement;
   private skillValEl: HTMLElement;
@@ -106,10 +134,14 @@ export class HorizonHUD {
   private startLightsEl: HTMLElement;
   private lightPods: HTMLElement[];
 
+  private currentPreset: HudPresetId = 'horizon';
+  private isOpenWorldMode = true;
+
   private lastMiniDrawMs = 0;
   private lastTachDrawMs = 0;
   private lastGpTowerMs = 0;
   private lastFpsDrawMs = 0;
+  private lastTelDrawMs = 0;
   private toastTimer = 0;
   private lastSpeedDisp = -1;
   private lastGearDisp = '';
@@ -136,6 +168,7 @@ export class HorizonHUD {
     this.unitEl = document.getElementById('fh4-hud-unit')!;
     this.gearEl = document.getElementById('fh4-hud-gear')!;
     this.surfaceEl = document.getElementById('fh4-hud-surface')!;
+    this.drsBarEl = document.getElementById('fh4-hud-drs-bar')!;
     this.boostFillEl = document.getElementById('fh4-hud-boost-fill')!;
     this.driftPillEl = document.getElementById('fh4-hud-drift-pill')!;
     this.biomeEl = document.getElementById('fh4-hud-biome')!;
@@ -143,6 +176,31 @@ export class HorizonHUD {
     this.fpsEl = document.getElementById('fh4-hud-fps')!;
     this.convoyPillEl = document.getElementById('fh4-hud-convoy')!;
     this.crMiniEl = document.getElementById('fh4-hud-cr-mini')!;
+
+    this.rpmLedsWrap = document.getElementById('fh4-rpm-leds')!;
+    this.rpmLedsWrap.innerHTML = Array.from({ length: 15 }, (_, i) => {
+      const cls = i < 5 ? 'g' : i < 10 ? 'r' : 'b';
+      return `<span class="rpm-led ${cls}"></span>`;
+    }).join('');
+    this.rpmLedNodes = Array.from(this.rpmLedsWrap.querySelectorAll('.rpm-led'));
+
+    this.classicPedalsWrap = document.getElementById('fh4-classic-pedals')!;
+    this.thrBarEl = document.getElementById('fh4-hud-thr-bar')!;
+    this.brkBarEl = document.getElementById('fh4-hud-brk-bar')!;
+    this.gforceEl = document.getElementById('fh4-hud-gforce')!;
+    this.tireTempEl = document.getElementById('fh4-hud-tiretemp')!;
+
+    this.telemetryDrawer = document.getElementById('fh4-telemetry-drawer')!;
+    this.telSurfaceEl = document.getElementById('fh4-tel-surface')!;
+    this.telHpEl = document.getElementById('fh4-tel-hp')!;
+    this.telRpmEl = document.getElementById('fh4-tel-rpm')!;
+    this.telGEl = document.getElementById('fh4-tel-g')!;
+    this.telTempEl = document.getElementById('fh4-tel-temp')!;
+    this.telThrEl = document.getElementById('fh4-tel-thr')!;
+    this.telBrkEl = document.getElementById('fh4-tel-brk')!;
+    this.telSlipEl = document.getElementById('fh4-tel-slip')!;
+
+    this.quickChatEl = document.getElementById('fh4-quickchat-toast')!;
 
     this.skillWrapEl = document.getElementById('fh4-skill-chain')!;
     this.skillValEl = document.getElementById('fh4-skill-val')!;
@@ -166,18 +224,45 @@ export class HorizonHUD {
     this.lightPods = [1, 2, 3, 4, 5].map((i) => document.getElementById(`fh4-light-${i}`)!);
   }
 
-  public show(isOpenWorld: boolean, hudPreset: 'horizon' | 'f1' | 'minimal' = 'horizon'): void {
+  public show(isOpenWorld: boolean, hudPreset: HudPresetId = 'horizon'): void {
+    this.isOpenWorldMode = isOpenWorld;
+    this.currentPreset = hudPreset;
     this.root.classList.remove('hidden');
+    this.applyPreset(hudPreset);
+  }
+
+  public applyPreset(hudPreset: HudPresetId): void {
+    this.currentPreset = hudPreset;
     this.root.dataset.preset = hudPreset;
-    this.gpTopBarEl.classList.toggle('hidden', isOpenWorld);
-    this.gpTowerEl.classList.toggle('hidden', isOpenWorld || hudPreset === 'minimal');
+    this.gpTopBarEl.classList.toggle('hidden', this.isOpenWorldMode);
+    this.gpTowerEl.classList.toggle('hidden', this.isOpenWorldMode || hudPreset === 'minimal');
     document.getElementById('fh4-minimap-dock')?.classList.toggle('hidden', hudPreset === 'minimal');
+
+    const showDetailed = hudPreset === 'classic' || hudPreset === 'f1';
+    this.rpmLedsWrap.classList.toggle('hidden', !showDetailed);
+    this.classicPedalsWrap.classList.toggle('hidden', !showDetailed);
+    // DRS bar shown ONLY on Classic GP F1 tracks — NEVER artificial Nitro in Open World!
+    this.drsBarEl.classList.toggle('hidden', this.isOpenWorldMode);
+  }
+
+  public toggleTelemetry(): boolean {
+    this.telemetryOpen = !this.telemetryOpen;
+    this.telemetryDrawer.classList.toggle('hidden', !this.telemetryOpen);
+    return this.telemetryOpen;
+  }
+
+  public showQuickChat(sender: string, text: string): void {
+    this.quickChatTimer = 3.6;
+    this.quickChatEl.innerHTML = `<span class="qc-badge">FORZA LINK</span> <strong>${sender}:</strong> ${text}`;
+    this.quickChatEl.classList.remove('hidden');
   }
 
   public hide(): void {
     this.root.classList.add('hidden');
     this.pauseModal.classList.add('hidden');
     this.finishModal.classList.add('hidden');
+    this.telemetryDrawer.classList.add('hidden');
+    this.telemetryOpen = false;
   }
 
   public setPaused(paused: boolean): void {
@@ -274,6 +359,10 @@ export class HorizonHUD {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) this.toastEl.classList.add('hidden');
     }
+    if (this.quickChatTimer > 0) {
+      this.quickChatTimer -= dt;
+      if (this.quickChatTimer <= 0) this.quickChatEl.classList.add('hidden');
+    }
 
     const rawKmh = Math.abs(player.speed) * 3.6;
     const dispSpd = settings.speedUnits === 'mph' ? Math.round(rawKmh * 0.621371) : Math.round(rawKmh);
@@ -298,7 +387,11 @@ export class HorizonHUD {
       this.lastSurfaceDisp = surfStr;
       this.surfaceEl.textContent = surfStr;
     }
-    this.boostFillEl.style.width = `${Math.max(0, Math.min(100, player.ersEnergy)).toFixed(0)}%`;
+
+    // Only update F1 DRS/ERS bar in Classic GP mode
+    if (!this.isOpenWorldMode) {
+      this.boostFillEl.style.width = `${Math.max(0, Math.min(100, player.ersEnergy)).toFixed(0)}%`;
+    }
 
     if (player.isDrifting && (player.driftAngleDeg ?? 0) > 8) {
       this.driftPillEl.textContent = `DRIFT ${Math.round(player.driftAngleDeg ?? 0)}°`;
@@ -343,7 +436,7 @@ export class HorizonHUD {
       this.skillWrapEl.classList.add('hidden');
     }
 
-    // Active Event Box (dirty-checked so innerHTML NEVER rebuilds identically 60x/sec!)
+    // Active Event Box
     if (activeEvent && activeEvent.active) {
       this.eventBoxEl.classList.remove('hidden');
       this.eventBoxEl.style.borderTopColor = activeEvent.accentColor;
@@ -381,7 +474,7 @@ export class HorizonHUD {
       this.eventBoxEl.classList.add('hidden');
     }
 
-    // Event Portal Prompt (dirty-checked!)
+    // Event Portal Prompt
     if (nearbyPortal && !activeEvent?.active) {
       if (this.lastPortalKey !== nearbyPortal.id) {
         this.lastPortalKey = nearbyPortal.id;
@@ -399,7 +492,7 @@ export class HorizonHUD {
       this.portalPromptEl.classList.add('hidden');
     }
 
-    // Head-to-Head Prompt (dirty-checked!)
+    // Head-to-Head Prompt
     if (nearbyRivalName && !activeEvent?.active) {
       if (this.lastH2hKey !== nearbyRivalName) {
         this.lastH2hKey = nearbyRivalName;
@@ -411,10 +504,43 @@ export class HorizonHUD {
       this.h2hPromptEl.classList.add('hidden');
     }
 
-    // Throttled 24Hz Forza Tachometer Arc redraw
+    // Throttled 24Hz Tachometer + Classic/F1 Shift LEDs & Pedals
     if (now - this.lastTachDrawMs > 40) {
       this.lastTachDrawMs = now;
-      this._drawTachometer(player.rpm, player.team.physics.maxRpm ?? 9000, player.throttleInput, player.brakeInput);
+      const maxRpm = player.team.physics.maxRpm ?? 9000;
+      const rpmFrac = Math.max(0, Math.min(1, player.rpm / Math.max(1000, maxRpm)));
+      this._drawTachometer(player.rpm, maxRpm, player.throttleInput, player.brakeInput);
+
+      if (this.currentPreset === 'classic' || this.currentPreset === 'f1') {
+        const litCount = Math.round(Math.max(0, (rpmFrac - 0.32) / 0.68) * 15);
+        for (let i = 0; i < 15; i++) {
+          this.rpmLedNodes[i].classList.toggle('lit', i < litCount);
+        }
+        this.thrBarEl.style.width = `${Math.round(player.throttleInput * 100)}%`;
+        this.brkBarEl.style.width = `${Math.round(player.brakeInput * 100)}%`;
+        const gTot = Math.hypot(player.gLat || 0, player.gLong || 0);
+        this.gforceEl.textContent = `${gTot.toFixed(1)}G`;
+        this.tireTempEl.textContent = `${Math.round(player.tireTemp || 84)}°C`;
+      }
+    }
+
+    // Live Forza Telemetry Drawer ([L])
+    if (this.telemetryOpen && now - this.lastTelDrawMs > 65) {
+      this.lastTelDrawMs = now;
+      const maxRpm = player.team.physics.maxRpm ?? 9000;
+      const rpmFrac = Math.max(0, Math.min(1, player.rpm / Math.max(1000, maxRpm)));
+      const peakHp = player.effectiveSpec?.powerHP ?? Math.round(player.team.physics.icePowerKW * 1.3596);
+      const estHp = Math.round(peakHp * Math.max(0.06, player.throttleInput * (0.45 + 0.55 * rpmFrac)));
+      const gripPct = player.surfaceType === 'ice' ? 42 : player.surfaceType === 'snow' ? 68 : player.surfaceType === 'dirt' ? 78 : player.surfaceType === 'grass' ? 64 : player.surfaceType === 'wet' ? 86 : 100;
+      this.telSurfaceEl.textContent = `${surfStr} · ${gripPct}% GRIP`;
+      this.telHpEl.textContent = `${estHp} CV`;
+      this.telRpmEl.textContent = `${Math.round(player.rpm).toLocaleString()} RPM`;
+      this.telGEl.textContent = `${(player.gLat || 0).toFixed(1)}G / ${(player.gLong || 0).toFixed(1)}G`;
+      this.telTempEl.textContent = `${Math.round(player.tireTemp || 85)}°C`;
+      this.telThrEl.style.width = `${Math.round(player.throttleInput * 100)}%`;
+      this.telBrkEl.style.width = `${Math.round(player.brakeInput * 100)}%`;
+      const slipPct = Math.min(100, Math.round((Math.abs(player.driftAngleDeg || 0) / 48) * 100 + (player.isDrifting ? 20 : 0)));
+      this.telSlipEl.style.width = `${slipPct}%`;
     }
   }
 
@@ -434,7 +560,7 @@ export class HorizonHUD {
     }
 
     const now = performance.now();
-    if (now - this.lastMiniDrawMs < 55) return; // Smooth ~18Hz minimap
+    if (now - this.lastMiniDrawMs < 55) return;
     this.lastMiniDrawMs = now;
 
     const ctx = this.miniCtx;
@@ -442,7 +568,7 @@ export class HorizonHUD {
     const h = this.miniCanvas.height;
     const cx = w * 0.5;
     const cy = h * 0.56;
-    const scale = 0.24; // pixels per meter (~360m radius view)
+    const scale = 0.24;
 
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = '#0e131d';
@@ -450,7 +576,6 @@ export class HorizonHUD {
 
     ctx.save();
     ctx.translate(cx, cy);
-    // Rotate map heading-up (car forward points UP on minimap!)
     ctx.rotate(player.yaw);
 
     const toLocal = (wx: number, wz: number): [number, number] => [
@@ -467,7 +592,7 @@ export class HorizonHUD {
       ctx.fill();
     }
 
-    // Batched Roads within local range (2 canvas stroke() calls total instead of ~400!)
+    // Batched Roads
     ctx.lineCap = 'round';
     ctx.strokeStyle = '#94a3b8';
     ctx.lineWidth = 4.2;
@@ -520,7 +645,7 @@ export class HorizonHUD {
       ctx.fill();
     }
 
-    // Online Convoy Players (green) & Drivatars (silver)
+    // Online Convoy Players & Drivatars
     for (const op of onlinePlayers) {
       const [px, py] = toLocal(op.x, op.z);
       if (Math.hypot(px, py) > 130) continue;
@@ -573,7 +698,6 @@ export class HorizonHUD {
       `).join('');
     }
 
-    // Simple circuit minimap
     if (now - this.lastMiniDrawMs > 60) {
       this.lastMiniDrawMs = now;
       const ctx = this.miniCtx;
@@ -624,38 +748,85 @@ export class HorizonHUD {
     const cx = w * 0.5;
     const cy = h * 0.5;
     const r = Math.min(w, h) * 0.43;
+    const frac = Math.max(0, Math.min(1, rpm / Math.max(1000, maxRpm)));
+    const startA = Math.PI * 0.78;
+    const endA = Math.PI * 2.18;
 
     ctx.clearRect(0, 0, w, h);
 
-    // Background arc
-    const startA = Math.PI * 0.78;
-    const endA = Math.PI * 2.18;
+    if (this.currentPreset === 'classic') {
+      // Detailed Classic Analog Motorsport Dial (graduated ticks, numbers & luminous needle!)
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 6, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(8, 12, 20, 0.88)';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.stroke();
+
+      const maxTicks = Math.max(7, Math.min(15, Math.round(maxRpm / 1000)));
+      for (let i = 0; i <= maxTicks; i++) {
+        const t = i / maxTicks;
+        const ang = startA + (endA - startA) * t;
+        const isRed = t >= 0.82;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ang) * (r - 12), cy + Math.sin(ang) * (r - 12));
+        ctx.lineTo(cx + Math.cos(ang) * (r + 1), cy + Math.sin(ang) * (r + 1));
+        ctx.strokeStyle = isRed ? '#ff1464' : 'rgba(255,255,255,0.72)';
+        ctx.lineWidth = i % 2 === 0 ? 2.4 : 1.4;
+        ctx.stroke();
+
+        if (maxTicks <= 10 || i % 2 === 0) {
+          ctx.fillStyle = isRed ? '#ff5588' : 'rgba(226,232,240,0.78)';
+          ctx.font = '800 10px Inter, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(i), cx + Math.cos(ang) * (r - 22), cy + Math.sin(ang) * (r - 22));
+        }
+      }
+
+      // Active outer glow sweep + needle
+      const curA = startA + (endA - startA) * frac;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 2, startA, curA);
+      ctx.strokeStyle = frac > 0.84 ? '#ff1464' : '#00d4ff';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+
+      // Analog Racing Needle
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(curA) * 44, cy + Math.sin(curA) * 44);
+      ctx.lineTo(cx + Math.cos(curA) * (r - 2), cy + Math.sin(curA) * (r - 2));
+      ctx.strokeStyle = '#ff1464';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      return;
+    }
+
+    // Standard Horizon / F1 / Minimal Crisp Arc
     ctx.beginPath();
     ctx.arc(cx, cy, r, startA, endA);
     ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-    ctx.lineWidth = 10;
+    ctx.lineWidth = this.currentPreset === 'f1' ? 12 : 10;
     ctx.lineCap = 'round';
     ctx.stroke();
 
-    // Redline zone
     const redStart = startA + (endA - startA) * 0.82;
     ctx.beginPath();
     ctx.arc(cx, cy, r, redStart, endA);
     ctx.strokeStyle = 'rgba(255,20,100,0.42)';
-    ctx.lineWidth = 10;
+    ctx.lineWidth = this.currentPreset === 'f1' ? 12 : 10;
     ctx.stroke();
 
-    // Active RPM fill arc
-    const frac = Math.max(0, Math.min(1, rpm / Math.max(1000, maxRpm)));
     const curA = startA + (endA - startA) * frac;
     ctx.beginPath();
     ctx.arc(cx, cy, r, startA, curA);
-    ctx.strokeStyle = frac > 0.85 ? '#ff1464' : frac > 0.65 ? '#ffb703' : '#ffffff';
-    ctx.lineWidth = 10;
+    ctx.strokeStyle = frac > 0.85 ? '#ff1464' : frac > 0.65 ? '#ffb703' : (this.currentPreset === 'f1' ? '#00d4ff' : '#ffffff');
+    ctx.lineWidth = this.currentPreset === 'f1' ? 12 : 10;
     ctx.lineCap = 'round';
     ctx.stroke();
 
-    // Crisp outer throttle (green) & brake (red) indicator arcs
     if (throttle > 0.04) {
       ctx.beginPath();
       ctx.arc(cx, cy, r + 9, Math.PI * 0.82, Math.PI * 0.82 + throttle * 0.72);

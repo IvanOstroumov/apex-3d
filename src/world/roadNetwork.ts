@@ -1145,48 +1145,73 @@ export class HorizonWorldNetwork {
   }
 
   /**
-   * Exact continuous surface height at (x, z), seamlessly blending roads, ramps,
-   * and winter frozen lake with the underlying terrain!
+   * Solid architectural / rock colliders (Festival stage, hangars, containers, cliff boulders)
+   * registered by openWorldBuilder so cars deflect crisply instead of ghosting through meshes!
    */
-  public getGroundHeight(x: number, z: number, season: SeasonType): number {
+  public readonly obstacles: Array<
+    | { kind: 'circle'; x: number; z: number; r: number }
+    | { kind: 'box'; x: number; z: number; hw: number; hd: number; yaw: number }
+  > = [];
+
+  public clearObstacles(): void {
+    this.obstacles.length = 0;
+  }
+
+  public addCircleObstacle(x: number, z: number, r: number): void {
+    this.obstacles.push({ kind: 'circle', x, z, r });
+  }
+
+  public addBoxObstacle(x: number, z: number, hw: number, hd: number, yaw = 0): void {
+    this.obstacles.push({ kind: 'box', x, z, hw, hd, yaw });
+  }
+
+  /**
+   * Exact unified continuous surface height at (x, z) used identically by Terrain Mesh,
+   * ALL Trees/Bushes/Rocks/Grass, AND Physics — guaranteeing ZERO floating props and exact hitboxes!
+   */
+  public getGroundHeight(x: number, z: number, season: SeasonType, forTerrainMesh = false): number {
     let h = getBaseTerrainHeight(x, z);
 
-    // Emerald Lake surface: frozen driveable ice at y = 0.25 in winter, shallow ford / water limit in other seasons
+    // Emerald Lake surface: frozen driveable ice at y = 0.25 in winter, shallow ford in other seasons
     const dLake = Math.hypot(x - LAKE_CENTER_X, z - LAKE_CENTER_Z);
     if (dLake < LAKE_RADIUS) {
-      if (season === 'winter') {
-        h = Math.max(h, 0.25);
-      } else {
-        h = Math.max(h, -0.55); // Splashable shallow shoreline; deeper water slows car
-      }
+      h = Math.max(h, season === 'winter' ? 0.25 : -0.55);
     }
 
-    // Blend seamlessly to nearest road surface
+    // Unified roadbed blending + mountain hillside carving so terrain NEVER pokes above roads
+    // AND roadside trees/bushes/rocks sit flush on the exact carved terrain surface!
     const nr = this.findNearestRoad(x, z);
     if (nr.seg) {
       const hw = nr.seg.halfWidth;
       if (nr.dist <= hw) {
-        h = nr.roadY;
-      } else if (nr.dist < hw + 18) {
-        const blend = smoothstep(hw, hw + 18, nr.dist);
-        h = nr.roadY * (1 - blend) + h * blend;
+        h = forTerrainMesh ? nr.roadY - 0.42 : nr.roadY;
+      } else if (nr.dist < hw + 15) {
+        const tShoulder = smoothstep(hw, hw + 4.5, nr.dist);
+        const carvedShoulder = Math.min(h, nr.roadY - 0.50);
+        h = forTerrainMesh ? carvedShoulder : (nr.roadY * (1 - tShoulder) + carvedShoulder * tShoulder);
+      } else if (nr.dist < hw + 34) {
+        const blend = smoothstep(hw + 15, hw + 34, nr.dist);
+        const carvedY = Math.min(h, nr.roadY - 0.50);
+        h = carvedY * (1 - blend) + h * blend;
       }
     }
 
-    // Check 3D Danger Sign Jump Ramps
-    for (let i = 0; i < this.ramps.length; i++) {
-      const r = this.ramps[i];
-      const dx = x - r.x;
-      const dz = z - r.z;
-      if (dx * dx + dz * dz > (r.length + r.width) * (r.length + r.width)) continue;
-      const sinY = Math.sin(r.yaw);
-      const cosY = Math.cos(r.yaw);
-      const localZ = dx * sinY + dz * cosY; // along ramp
-      const localX = dx * (-cosY) + dz * sinY; // across ramp
-      if (Math.abs(localX) <= r.width * 0.5 && localZ >= -r.length * 0.5 && localZ <= r.length * 0.5) {
-        const u = (localZ + r.length * 0.5) / r.length; // 0 at base -> 1 at lip
-        const rampY = r.baseY + Math.pow(u, 1.35) * r.height;
-        if (rampY > h) h = rampY;
+    if (!forTerrainMesh) {
+      // Check 3D Danger Sign Jump Ramps
+      for (let i = 0; i < this.ramps.length; i++) {
+        const r = this.ramps[i];
+        const dx = x - r.x;
+        const dz = z - r.z;
+        if (dx * dx + dz * dz > (r.length + r.width) * (r.length + r.width)) continue;
+        const sinY = Math.sin(r.yaw);
+        const cosY = Math.cos(r.yaw);
+        const localZ = dx * sinY + dz * cosY;
+        const localX = dx * (-cosY) + dz * sinY;
+        if (Math.abs(localX) <= r.width * 0.5 && localZ >= -r.length * 0.5 && localZ <= r.length * 0.5) {
+          const u = (localZ + r.length * 0.5) / r.length;
+          const rampY = r.baseY + Math.pow(u, 1.35) * r.height;
+          if (rampY > h) h = rampY;
+        }
       }
     }
 
@@ -1213,13 +1238,13 @@ export class HorizonWorldNetwork {
   };
 
   /**
-   * Zero-allocation high-frequency Open-World surface & boundary query used by stepOpenWorldCarPhysics.
+   * Zero-allocation high-frequency Open-World surface, terrain & solid obstacle collider query.
    */
   public queryWorld(x: number, z: number, _y: number, season: SeasonType, weatherWet = false): OpenWorldSurfaceInfo {
     const nr = this.findNearestRoad(x, z);
     const onRoad = Boolean(nr.seg && nr.dist <= nr.seg.halfWidth + 0.6);
 
-    // Fast path: reuse already-resolved nearest road for center height h
+    // Unified center height matching getGroundHeight() 100%
     let h = getBaseTerrainHeight(x, z);
     const dLake = Math.hypot(x - LAKE_CENTER_X, z - LAKE_CENTER_Z);
     if (dLake < LAKE_RADIUS) {
@@ -1227,10 +1252,16 @@ export class HorizonWorldNetwork {
     }
     if (nr.seg) {
       const hw = nr.seg.halfWidth;
-      if (nr.dist <= hw) h = nr.roadY;
-      else if (nr.dist < hw + 18) {
-        const blend = smoothstep(hw, hw + 18, nr.dist);
-        h = nr.roadY * (1 - blend) + h * blend;
+      if (nr.dist <= hw) {
+        h = nr.roadY;
+      } else if (nr.dist < hw + 15) {
+        const tShoulder = smoothstep(hw, hw + 4.5, nr.dist);
+        const carvedShoulder = Math.min(h, nr.roadY - 0.50);
+        h = nr.roadY * (1 - tShoulder) + carvedShoulder * tShoulder;
+      } else if (nr.dist < hw + 34) {
+        const blend = smoothstep(hw + 15, hw + 34, nr.dist);
+        const carvedY = Math.min(h, nr.roadY - 0.50);
+        h = carvedY * (1 - blend) + h * blend;
       }
     }
 
@@ -1298,6 +1329,57 @@ export class HorizonWorldNetwork {
     } else if (z < -WORLD_HALF_SIZE) {
       wallPenetration = Math.max(wallPenetration, -WORLD_HALF_SIZE - z);
       wallNormalZ = 1;
+    }
+
+    // Solid world obstacle collision check (Festival Stage, Hangars, Port Containers, Cliff Boulders!)
+    const carRadius = 1.35;
+    for (let i = 0; i < this.obstacles.length; i++) {
+      const ob = this.obstacles[i];
+      if (ob.kind === 'circle') {
+        const dx = x - ob.x;
+        const dz = z - ob.z;
+        const minD = ob.r + carRadius;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minD * minD && dSq > 0.0001) {
+          const d = Math.sqrt(dSq);
+          const pen = minD - d;
+          if (pen > wallPenetration) {
+            wallPenetration = pen;
+            wallNormalX = dx / d;
+            wallNormalZ = dz / d;
+          }
+        }
+      } else {
+        const dx = x - ob.x;
+        const dz = z - ob.z;
+        const maxBound = ob.hw + ob.hd + carRadius;
+        if (Math.abs(dx) > maxBound || Math.abs(dz) > maxBound) continue;
+        const cY = Math.cos(ob.yaw);
+        const sY = Math.sin(ob.yaw);
+        const lx = dx * cY - dz * sY;
+        const lz = dx * sY + dz * cY;
+        const ex = ob.hw + carRadius;
+        const ez = ob.hd + carRadius;
+        if (Math.abs(lx) < ex && Math.abs(lz) < ez) {
+          const px = ex - Math.abs(lx);
+          const pz = ez - Math.abs(lz);
+          if (px < pz) {
+            const sgn = lx >= 0 ? 1 : -1;
+            if (px > wallPenetration) {
+              wallPenetration = px;
+              wallNormalX = sgn * cY;
+              wallNormalZ = -sgn * sY;
+            }
+          } else {
+            const sgn = lz >= 0 ? 1 : -1;
+            if (pz > wallPenetration) {
+              wallPenetration = pz;
+              wallNormalX = sgn * sY;
+              wallNormalZ = sgn * cY;
+            }
+          }
+        }
+      }
     }
 
     const out = this._queryScratch;
