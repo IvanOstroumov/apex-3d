@@ -12,6 +12,7 @@ export type CalibrateTarget = 'steer' | 'throttle' | 'brake' | 'clutch';
 
 export class InputManager {
   public keys = new Set<string>();
+  public keyLetters = new Set<string>();
   public gamepadConnected = false;
   public gamepadName = '';
 
@@ -47,6 +48,25 @@ export class InputManager {
   private onHeadToHead?: () => void;
   private onTelemetryToggle?: () => void;
   private onQuickChat?: (slot: 1 | 2 | 3 | 4) => void;
+
+  public clearKeys(): void {
+    this.keys.clear();
+    this.keyLetters.clear();
+  }
+
+  private _isTypingInVisibleField(): boolean {
+    const el = document.activeElement as HTMLElement | null;
+    if (!el || el === document.body) return false;
+    // Hidden inputs inside closed modals must NEVER block driving keys!
+    if (el.offsetParent === null) return false;
+    const tag = el.tagName.toUpperCase();
+    if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (tag === 'INPUT') {
+      const inpType = ((el as HTMLInputElement).type || 'text').toLowerCase();
+      return inpType !== 'range' && inpType !== 'checkbox' && inpType !== 'radio' && inpType !== 'button' && inpType !== 'submit';
+    }
+    return false;
+  }
 
   constructor(callbacks: {
     onCameraCycle?: () => void;
@@ -88,15 +108,23 @@ export class InputManager {
     this.onQuickChat = callbacks.onQuickChat;
 
     window.addEventListener('keydown', (e) => {
-      const tag = (document.activeElement?.tagName || '').toUpperCase();
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+      if (this._isTypingInVisibleField()) {
         if (e.code === 'Escape') (document.activeElement as HTMLElement)?.blur();
+        return;
+      }
+
+      // Ignore browser/OS modifier shortcuts (Ctrl+Shift+R, Ctrl+D, Ctrl+S, Alt+Tab) so chorded keys NEVER get trapped,
+      // without wiping already-held driving keys if the player accidentally grazes Ctrl/Alt mid-drive!
+      if (e.ctrlKey || e.metaKey || e.altKey) {
         return;
       }
 
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
         e.preventDefault();
       }
+      const lowerKey = typeof e.key === 'string' && e.key.length === 1 ? e.key.toLowerCase() : '';
+      if (lowerKey) this.keyLetters.add(lowerKey);
+
       if (!this.keys.has(e.code)) {
         this.keys.add(e.code);
         if (e.code === 'KeyC') this.onCameraCycle?.();
@@ -124,6 +152,21 @@ export class InputManager {
 
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
+      if (typeof e.key === 'string' && e.key.length === 1) {
+        this.keyLetters.delete(e.key.toLowerCase());
+      }
+      // Also clear matching letter when releasing physical WASD key (handles Shift/CapsLock state changes!)
+      if (e.code === 'KeyW') this.keyLetters.delete('w');
+      else if (e.code === 'KeyA') this.keyLetters.delete('a');
+      else if (e.code === 'KeyS') this.keyLetters.delete('s');
+      else if (e.code === 'KeyD') this.keyLetters.delete('d');
+    });
+
+    // Critical anti-stuck-key protection: always release held keys if tab loses focus or switches!
+    window.addEventListener('blur', () => this.clearKeys());
+    window.addEventListener('contextmenu', () => this.clearKeys());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.clearKeys();
     });
 
     window.addEventListener('gamepadconnected', (e) => {
@@ -209,11 +252,13 @@ export class InputManager {
   }
 
   applyToPlayer(player: CarState, dt: number, settings?: GameSettings): void {
-    const up = this.keys.has('KeyW') || this.keys.has('ArrowUp');
-    const down = this.keys.has('KeyS') || this.keys.has('ArrowDown');
-    const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
-    const right = this.keys.has('KeyD') || this.keys.has('ArrowRight');
-    const clutchKey = this.keys.has('KeyZ') || this.keys.has('ControlLeft');
+    const up = this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.keyLetters.has('w');
+    const down = this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.keyLetters.has('s');
+    const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.keyLetters.has('a');
+    const right = this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.keyLetters.has('d');
+    const isManual = Boolean(settings?.manualGearbox || settings?.shifterMode === 'h_pattern');
+    // Clutch ONLY active on KeyZ in manual mode (NEVER ControlLeft — prevents Ctrl+Shift+R from permanently locking clutch!)
+    const clutchKey = isManual && this.keys.has('KeyZ');
 
     const isHorizonStyle =
       (player.team.vehicleModelId && player.team.vehicleModelId !== 'f1_gp') ||
@@ -320,11 +365,11 @@ export class InputManager {
       const gpThrottle = Math.max(this._shapePedal(rtButton, pedalDz, throtLin, false), axisThrottle);
       const gpBrake = Math.max(this._shapePedal(ltButton, pedalDz, brakeLin, false), axisBrake);
 
-      if (gpThrottle > 0.02 || gpBrake > 0.02 || Math.abs(shapedSteer) > 0.02 || axisClutch > 0.02) {
-        targetThrottle = Math.max(targetThrottle, gpThrottle);
-        targetBrake = Math.max(targetBrake, gpBrake);
-        targetClutch = Math.max(targetClutch, axisClutch);
-        if (Math.abs(shapedSteer) > 0.02) targetSteer = shapedSteer;
+      if (gpThrottle > 0.04 || gpBrake > 0.04 || Math.abs(shapedSteer) > 0.04 || (isManual && axisClutch > 0.04)) {
+        if (!up && gpThrottle > 0.04) targetThrottle = Math.max(targetThrottle, gpThrottle);
+        if (!up && !down && gpBrake > 0.04) targetBrake = Math.max(targetBrake, gpBrake);
+        if (isManual && axisClutch > 0.04) targetClutch = Math.max(targetClutch, axisClutch);
+        if (!left && !right && Math.abs(shapedSteer) > 0.04) targetSteer = shapedSteer;
       }
 
       if (gp.buttons[0]?.pressed) {

@@ -27,6 +27,7 @@ import {
 import type { ActiveEventHUDState, WorldToastEvent } from '../world/openWorldEvents';
 import type { PolicePursuitHUDState } from '../world/trafficAI';
 import type { OnlineMapPlayer } from './worldMapUI';
+import { getEventPreviewMeta } from '../core/eventCatalog';
 
 export type HudPresetId = 'horizon' | 'classic' | 'f1' | 'minimal';
 
@@ -71,8 +72,11 @@ const SEASON_LABELS: Record<SeasonType, string> = {
 };
 
 export class HorizonHUD {
+  public onStartNearbyPortal?: () => void;
+
   private root: HTMLElement;
   private pauseModal: HTMLElement;
+  private pauseCancelEvBtn: HTMLElement | null;
   private finishModal: HTMLElement;
 
   // Tachometer & Minimap canvases
@@ -129,6 +133,9 @@ export class HorizonHUD {
   private eventBoxEl: HTMLElement;
   private policeHudEl: HTMLElement;
   private portalPromptEl: HTMLElement;
+  private portalCardEl: HTMLElement;
+  private countdownOverlayEl: HTMLElement;
+  private countdownNumEl: HTMLElement;
   private h2hPromptEl: HTMLElement;
   private rewindBannerEl: HTMLElement;
   private toastEl: HTMLElement;
@@ -160,6 +167,8 @@ export class HorizonHUD {
   private lastRadioDisp = '';
   private lastBiomeDisp = '';
   private lastPortalKey = '';
+  private lastPortalCardKey = '';
+  private lastCountdownDisp = '';
   private lastH2hKey = '';
   private lastEventHtml = '';
   private lastPoliceHtml = '';
@@ -167,6 +176,7 @@ export class HorizonHUD {
   constructor() {
     this.root = document.getElementById('fh4-hud-overlay')!;
     this.pauseModal = document.getElementById('fh4-pause-modal')!;
+    this.pauseCancelEvBtn = document.getElementById('fh4-pause-cancel-event');
     this.finishModal = document.getElementById('fh4-finish-modal')!;
 
     this.tachCanvas = document.getElementById('fh4-tach-canvas') as HTMLCanvasElement;
@@ -225,6 +235,16 @@ export class HorizonHUD {
     (this.root.querySelector('.fh4-top-center') ?? this.root).appendChild(this.policeHudEl);
 
     this.portalPromptEl = document.getElementById('fh4-portal-prompt')!;
+    this.portalCardEl = document.getElementById('fh4-portal-card')!;
+    this.portalCardEl.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest('[data-start-portal]') as HTMLElement | null;
+      if (btn) {
+        btn.blur();
+        this.onStartNearbyPortal?.();
+      }
+    });
+    this.countdownOverlayEl = document.getElementById('fh4-countdown-overlay')!;
+    this.countdownNumEl = document.getElementById('fh4-cd-num')!;
     this.h2hPromptEl = document.getElementById('fh4-h2h-prompt')!;
     this.rewindBannerEl = document.getElementById('fh4-rewind-banner')!;
     this.toastEl = document.getElementById('fh4-world-toast')!;
@@ -277,11 +297,16 @@ export class HorizonHUD {
     this.pauseModal.classList.add('hidden');
     this.finishModal.classList.add('hidden');
     this.telemetryDrawer.classList.add('hidden');
+    this.portalCardEl.classList.add('hidden');
+    this.countdownOverlayEl.classList.add('hidden');
+    this.lastPortalCardKey = '';
+    this.lastCountdownDisp = '';
     this.telemetryOpen = false;
   }
 
-  public setPaused(paused: boolean): void {
+  public setPaused(paused: boolean, hasActiveEvent = false): void {
     this.pauseModal.classList.toggle('hidden', !paused);
+    this.pauseCancelEvBtn?.classList.toggle('hidden', !hasActiveEvent);
   }
 
   public setRewinding(rewinding: boolean): void {
@@ -364,6 +389,7 @@ export class HorizonHUD {
     nearbyPortal?: WorldEventDef | null;
     nearbyHouse?: WorldHouseDef | null;
     nearbyHouseOwned?: boolean;
+    prStuntRecords?: Record<string, { best: number; stars: number }>;
     policeState?: PolicePursuitHUDState | null;
     nearbyRivalName?: string | null;
     dt: number;
@@ -371,7 +397,7 @@ export class HorizonHUD {
     const {
       player, settings, fps, frameMs, credits, level,
       radioLabel, onlineCount, roomCode, skillChain, activeEvent, nearbyPortal,
-      nearbyHouse, nearbyHouseOwned, policeState, nearbyRivalName, dt
+      nearbyHouse, nearbyHouseOwned, prStuntRecords, policeState, nearbyRivalName, dt
     } = params;
 
     if (this.toastTimer > 0) {
@@ -482,7 +508,26 @@ export class HorizonHUD {
       this.policeHudEl.classList.add('hidden');
     }
 
-    // Active Event Box
+    // Active Event Box + Giant Forza Start Countdown (3 · 2 · 1 · VIA!)
+    const cdText = activeEvent?.active && activeEvent.countdownText ? activeEvent.countdownText : '';
+    if (cdText !== this.lastCountdownDisp) {
+      this.lastCountdownDisp = cdText;
+      if (cdText) {
+        this.toastTimer = 0;
+        this.toastEl.classList.add('hidden');
+        this.countdownNumEl.textContent = cdText;
+        this.countdownNumEl.classList.toggle('is-go', cdText === 'VIA!');
+        this.countdownNumEl.classList.toggle('is-stage', cdText === 'PRONTI');
+        // Restart crisp CSS pop animation on each tick
+        this.countdownNumEl.style.animation = 'none';
+        void this.countdownNumEl.offsetWidth;
+        this.countdownNumEl.style.animation = '';
+        this.countdownOverlayEl.classList.remove('hidden');
+      } else {
+        this.countdownOverlayEl.classList.add('hidden');
+      }
+    }
+
     if (activeEvent && activeEvent.active) {
       this.eventBoxEl.classList.remove('hidden');
       this.eventBoxEl.style.borderTopColor = activeEvent.accentColor;
@@ -520,7 +565,7 @@ export class HorizonHUD {
       this.eventBoxEl.classList.add('hidden');
     }
 
-    // Event Portal OR Player House Driveway Prompt
+    // Player House Driveway Prompt (bottom center) OR Right-Side Event Preview Card!
     if (nearbyHouse && !activeEvent?.active) {
       const hKey = `house_${nearbyHouse.id}_${nearbyHouseOwned ? 1 : 0}`;
       if (this.lastPortalKey !== hKey) {
@@ -534,21 +579,66 @@ export class HorizonHUD {
         `;
       }
       this.portalPromptEl.classList.remove('hidden');
+      if (this.lastPortalCardKey !== '') {
+        this.lastPortalCardKey = '';
+        this.portalCardEl.classList.add('hidden');
+      }
     } else if (nearbyPortal && !activeEvent?.active) {
-      if (this.lastPortalKey !== nearbyPortal.id) {
-        this.lastPortalKey = nearbyPortal.id;
-        this.portalPromptEl.innerHTML = `
-          <span class="fh4-keycap">INVIO</span>
-          <div>
-            <strong>${nearbyPortal.name}</strong>
-            <span>${nearbyPortal.subtitle}</span>
+      if (this.lastPortalKey !== '') {
+        this.lastPortalKey = '';
+        this.portalPromptEl.classList.add('hidden');
+      }
+      const rec = prStuntRecords?.[nearbyPortal.id];
+      const stars = rec?.stars ?? 0;
+      const cardKey = `${nearbyPortal.id}_${stars}_${rec?.best ?? ''}`;
+      if (this.lastPortalCardKey !== cardKey) {
+        this.lastPortalCardKey = cardKey;
+        const meta = getEventPreviewMeta(nearbyPortal);
+        const starsHtml = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+        const isHub = nearbyPortal.type === 'festival_hub';
+        const showTargets = !isHub && nearbyPortal.starTargets[2] > 0;
+        const unit = nearbyPortal.unit ? ` ${nearbyPortal.unit}` : '';
+        const targetsHtml = showTargets ? `
+          <div class="fh4-pcard-targets">
+            <div class="fh4-pcard-tbox"><span>★ 1 STELLA</span><strong>${nearbyPortal.starTargets[0].toLocaleString('it-IT')}${unit}</strong></div>
+            <div class="fh4-pcard-tbox"><span>★★ 2 STELLE</span><strong>${nearbyPortal.starTargets[1].toLocaleString('it-IT')}${unit}</strong></div>
+            <div class="fh4-pcard-tbox gold"><span>★★★ 3 STELLE</span><strong>${nearbyPortal.starTargets[2].toLocaleString('it-IT')}${unit}</strong></div>
+          </div>
+        ` : '';
+        const pbHtml = rec ? `<div class="fh4-pcard-pb">TUO RECORD: ${rec.best.toLocaleString('it-IT')}${unit} (${stars}★)</div>` : '';
+        const ctaLabel = isHub ? 'APRI FESTIVAL HUB' : 'AVVIA EVENTO';
+        this.portalCardEl.style.borderTopColor = meta.accent;
+        this.portalCardEl.innerHTML = `
+          <div class="fh4-pcard-hero">
+            <img src="${meta.photo}" alt="${nearbyPortal.name}" />
+            ${!isHub ? `<div class="fh4-pcard-stars">${starsHtml}</div>` : ''}
+          </div>
+          <div class="fh4-pcard-body">
+            <div class="fh4-pcard-title">${nearbyPortal.name}</div>
+            <div class="fh4-pcard-desc">${meta.desc}</div>
+            ${targetsHtml}
+            <div class="fh4-pcard-reward">
+              <span>${isHub ? 'SERVIZI' : 'PREMIO 3★'}</span>
+              <strong>${meta.rewardText}</strong>
+            </div>
+            ${pbHtml}
+            <button type="button" class="fh4-pcard-cta" data-start-portal="1" style="background:${meta.accent}">
+              <span class="fh4-pcard-key">INVIO</span>
+              <span>${ctaLabel}</span>
+            </button>
           </div>
         `;
       }
-      this.portalPromptEl.classList.remove('hidden');
-    } else if (this.lastPortalKey !== '') {
-      this.lastPortalKey = '';
-      this.portalPromptEl.classList.add('hidden');
+      this.portalCardEl.classList.remove('hidden');
+    } else {
+      if (this.lastPortalKey !== '') {
+        this.lastPortalKey = '';
+        this.portalPromptEl.classList.add('hidden');
+      }
+      if (this.lastPortalCardKey !== '') {
+        this.lastPortalCardKey = '';
+        this.portalCardEl.classList.add('hidden');
+      }
     }
 
     // Head-to-Head Prompt
@@ -609,8 +699,10 @@ export class HorizonHUD {
     season: SeasonType;
     gpsRoute: THREE.Vector3[];
     onlinePlayers: OnlineMapPlayer[];
+    nextCheckpoint?: [number, number] | null;
+    routeColor?: string;
   }): void {
-    const { player, network, season, gpsRoute, onlinePlayers } = params;
+    const { player, network, season, gpsRoute, onlinePlayers, nextCheckpoint, routeColor } = params;
     const biome = getBiomeAt(player.pos.x, player.pos.z);
     const biomeStr = `${BIOME_LABELS[biome] || 'HORIZON VALLEY'} · ${SEASON_LABELS[season]}`;
     if (biomeStr !== this.lastBiomeDisp) {
@@ -689,10 +781,11 @@ export class HorizonHUD {
       ctx.stroke();
     }
 
-    // Active Cyan GPS Route
+    // Active GPS / Race Highlight Route
+    const lineCol = routeColor || '#00e5ff';
     if (gpsRoute.length > 1) {
-      ctx.strokeStyle = '#00d4ff';
-      ctx.lineWidth = 4;
+      ctx.strokeStyle = lineCol;
+      ctx.lineWidth = 5;
       ctx.beginPath();
       let started = false;
       for (const p of gpsRoute) {
@@ -710,6 +803,28 @@ export class HorizonHUD {
       ctx.fillStyle = ev.color;
       ctx.beginPath();
       ctx.arc(ex, ey, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Next Race Checkpoint Glowing Target Circle (clamped near minimap border when far away!)
+    if (nextCheckpoint) {
+      let [tx, ty] = toLocal(nextCheckpoint[0], nextCheckpoint[1]);
+      const d = Math.hypot(tx, ty);
+      const maxR = 86;
+      if (d > maxR) {
+        tx = (tx / d) * maxR;
+        ty = (ty / d) * maxR;
+      }
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+      ctx.strokeStyle = lineCol;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.arc(tx, ty, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(tx, ty, 2.8, 0, Math.PI * 2);
       ctx.fill();
     }
 

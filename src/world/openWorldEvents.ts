@@ -26,6 +26,7 @@ export interface ActiveEventHUDState {
   secondaryLabel: string;
   secondaryValue: string;
   progressText: string;
+  countdownText?: string | null;
   // Drag Racing Christmas Tree UI
   dragTreeState?: DragTreeState;
   dragStats?: {
@@ -53,6 +54,8 @@ export class OpenWorldEventController {
   public nearbyHouse: WorldHouseDef | null = null;
   public activeHud: ActiveEventHUDState | null = null;
   public controlsLocked = false;
+  public activeRaceRoute: THREE.Vector3[] = [];
+  public onCountdownBeep?: (isGo: boolean) => void;
 
   // Cooldown per Speed Trap / Danger Sign so you don't re-trigger 10 times in 1 second
   private stuntCooldowns = new Map<string, number>();
@@ -69,6 +72,11 @@ export class OpenWorldEventController {
   private h2hTargetName = '';
   private h2hRivalRemainingM = 0;
   private h2hRivalSpeedMS = 48;
+
+  // Universal 3-2-1-VIA! Event Start Countdown
+  private countdownSec = 0;
+  private countdownLastInt = 0;
+  private goFlashTimer = 0;
 
   // Forzathon Live 3-Round state
   private flRound: 1 | 2 | 3 = 1;
@@ -98,14 +106,133 @@ export class OpenWorldEventController {
     return this.activeKind !== null;
   }
 
+  public getNextCheckpointXZ(): [number, number] | null {
+    if (this.activeKind === 'checkpoint_race' || this.activeKind === 'head_to_head') {
+      const wp = this.waypoints[this.checkpointIdx];
+      return wp ? [wp[0], wp[2]] : null;
+    }
+    if ((this.activeKind === 'drift_zone' || this.activeKind === 'speed_zone') && this.activeEvent?.endX !== undefined && this.activeEvent?.endZ !== undefined) {
+      return [this.activeEvent.endX, this.activeEvent.endZ];
+    }
+    if (this.activeKind === 'drag' && this.activeEvent) {
+      return [this.activeEvent.x, this.dragStartZ + this.dragTargetDistM];
+    }
+    return null;
+  }
+
+  public getActiveAccentColor(): string {
+    return this.activeHud?.accentColor || this.activeEvent?.color || '#00e5ff';
+  }
+
   public cancelActiveEvent(): void {
     this.activeEvent = null;
     this.activeKind = null;
     this.activeHud = null;
     this.controlsLocked = false;
+    this.countdownSec = 0;
+    this.countdownLastInt = 0;
+    this.goFlashTimer = 0;
     this.dragPhase = 'idle';
+    this.activeRaceRoute = [];
     this.worldScene.setDragTreeLight('off');
     this.worldScene.setRaceCheckpoints([], 0);
+    this.worldScene.setGpsPath([]);
+  }
+
+  private _startCountdown(): void {
+    this.countdownSec = 3.0;
+    this.countdownLastInt = 3;
+    this.goFlashTimer = 0;
+    this.controlsLocked = true;
+    this.onCountdownBeep?.(false);
+  }
+
+  /**
+   * Steps universal 3-2-1-VIA countdown. Returns true while locked in countdown (3..1).
+   */
+  private _stepCountdown(dt: number): { locked: boolean; text: string | null } {
+    if (this.countdownSec > 0) {
+      this.countdownSec = Math.max(0, this.countdownSec - dt);
+      if (this.countdownSec <= 0) {
+        this.controlsLocked = false;
+        this.countdownLastInt = 0;
+        this.goFlashTimer = 0.95;
+        this.onCountdownBeep?.(true);
+        return { locked: false, text: 'VIA!' };
+      }
+      const cInt = Math.ceil(this.countdownSec);
+      if (cInt !== this.countdownLastInt && cInt >= 1) {
+        this.countdownLastInt = cInt;
+        this.onCountdownBeep?.(false);
+      }
+      this.controlsLocked = true;
+      return { locked: true, text: String(cInt) };
+    }
+    if (this.goFlashTimer > 0) {
+      this.goFlashTimer = Math.max(0, this.goFlashTimer - dt);
+      return { locked: false, text: this.goFlashTimer > 0 ? 'VIA!' : null };
+    }
+    return { locked: false, text: null };
+  }
+
+  /**
+   * Builds a road-hugging A* route across upcoming checkpoints for BOTH the 3D animated
+   * road highlight ribbon AND the rotating Open-World minimap!
+   */
+  private _updateRaceRoadHighlight(
+    fromX: number,
+    fromZ: number,
+    targets: Array<[number, number, number]>,
+    colorHex: string
+  ): THREE.Vector3[] {
+    const route: THREE.Vector3[] = [];
+    const pushUnique = (v: THREE.Vector3) => {
+      if (route.length > 0) {
+        const prev = route[route.length - 1];
+        if (Math.hypot(v.x - prev.x, v.z - prev.z) < 2.0) return;
+      }
+      route.push(v);
+    };
+
+    let curX = fromX;
+    let curZ = fromZ;
+    pushUnique(new THREE.Vector3(curX, this.network.getGroundHeight(curX, curZ, 'autumn') + 0.3, curZ));
+
+    const maxLegs = Math.min(3, targets.length);
+    for (let i = 0; i < maxLegs; i++) {
+      const [tx, ty, tz] = targets[i];
+      const directDist = Math.hypot(tx - curX, tz - curZ);
+      const leg = this.network.computeGpsRoute(curX, curZ, tx, tz);
+      let legLen = 0;
+      for (let j = 1; j < leg.length; j++) {
+        legLen += Math.hypot(leg[j].x - leg[j - 1].x, leg[j].z - leg[j - 1].z);
+      }
+      if (leg.length >= 2 && legLen <= Math.max(directDist * 2.25, directDist + 260)) {
+        for (const p of leg) pushUnique(p);
+      } else {
+        pushUnique(new THREE.Vector3(tx, Math.max(ty, this.network.getGroundHeight(tx, tz, 'autumn')) + 0.3, tz));
+      }
+      curX = tx;
+      curZ = tz;
+    }
+
+    this.activeRaceRoute = route;
+    this.worldScene.setGpsPath(route, colorHex);
+    return route;
+  }
+
+  private _placeCarOnStart(player: CarState, x: number, z: number, yaw: number): void {
+    const groundY = this.network.getGroundHeight(x, z, 'autumn');
+    player.pos.set(x, groundY, z);
+    player.prevPos.copy(player.pos);
+    player.vel.set(0, 0, 0);
+    player.speed = 0;
+    player.lateralSpeed = 0;
+    player.yawRate = 0;
+    player.airborne = false;
+    player.gear = 1;
+    player.yaw = yaw;
+    player.prevYaw = yaw;
   }
 
   /**
@@ -162,6 +289,8 @@ export class OpenWorldEventController {
       this.flRound = 1;
       this.flRoundProgress = 0;
       this.flTimeLeftSec = 240;
+      this._placeCarOnStart(player, ev.x, ev.z, ev.yaw);
+      this._startCountdown();
       return {
         title: 'FORZATHON LIVE AVVIATO!',
         subtitle: 'ROUND 1/3 · SPRINT VELOCITÀ (1.200m OLTRE 180 KM/H)',
@@ -183,16 +312,16 @@ export class OpenWorldEventController {
       this.drag0to200 = null;
       this.controlsLocked = true;
 
-      // Place car cleanly on runway launch line
-      player.pos.set(ev.x, ev.y, ev.z);
-      player.prevPos.copy(player.pos);
-      player.vel.set(0, 0, 0);
-      player.speed = 0;
-      player.lateralSpeed = 0;
-      player.yaw = 0;
-      player.prevYaw = 0;
+      this._placeCarOnStart(player, ev.x, ev.z, 0);
       this.worldScene.setDragTreeLight('stage');
-      this.worldScene.setRaceCheckpoints([[ev.x, ev.y, ev.z + this.dragTargetDistM]], 0, '#f97316');
+      const endY = this.network.getGroundHeight(ev.x, ev.z + this.dragTargetDistM, 'autumn');
+      this.worldScene.setRaceCheckpoints([[ev.x, endY, ev.z + this.dragTargetDistM]], 0, '#f97316');
+      const stripRoute = [
+        new THREE.Vector3(ev.x, player.pos.y + 0.3, ev.z),
+        new THREE.Vector3(ev.x, endY + 0.3, ev.z + this.dragTargetDistM)
+      ];
+      this.activeRaceRoute = stripRoute;
+      this.worldScene.setGpsPath(stripRoute, '#f97316');
       return {
         title: ev.name.toUpperCase(),
         subtitle: 'STAGING ATTIVO — PREPARATI AL VERDE',
@@ -206,20 +335,26 @@ export class OpenWorldEventController {
       this.activeKind = 'checkpoint_race';
       this.waypoints = ev.waypoints;
       this.checkpointIdx = 0;
-      player.pos.set(ev.x, ev.y, ev.z);
-      player.prevPos.copy(player.pos);
-      player.vel.set(0, 0, 0);
-      player.speed = 0;
-      player.yaw = ev.yaw;
-      player.prevYaw = ev.yaw;
 
+      const route = this._updateRaceRoadHighlight(ev.x, ev.z, this.waypoints, ev.color);
+      // Aim car straight down the glowing 3D road highlight!
+      let startYaw = ev.yaw;
+      for (let i = 1; i < route.length; i++) {
+        const dx = route[i].x - ev.x;
+        const dz = route[i].z - ev.z;
+        if (Math.hypot(dx, dz) >= 12) {
+          startYaw = Math.atan2(dx, dz);
+          break;
+        }
+      }
+      this._placeCarOnStart(player, ev.x, ev.z, startYaw);
       this.worldScene.setRaceCheckpoints(this.waypoints, 0, ev.color);
-      this.worldScene.setGpsPath(this.waypoints.map(([x, y, z]) => new THREE.Vector3(x, y + 0.35, z)));
+      this._startCountdown();
 
       return {
         title: ev.name.toUpperCase(),
         subtitle: ev.subtitle,
-        detail: `Attraversa tutti i ${this.waypoints.length} checkpoint il più velocemente possibile!`,
+        detail: `Segui la strada illuminata attraverso tutti i ${this.waypoints.length} checkpoint!`,
         accentColor: ev.color,
         sound: 'fanfare'
       };
@@ -227,10 +362,20 @@ export class OpenWorldEventController {
 
     if (ev.type === 'drift_zone' && ev.endX !== undefined && ev.endZ !== undefined) {
       this.activeKind = 'drift_zone';
-      player.pos.set(ev.x, ev.y, ev.z);
-      player.prevPos.copy(player.pos);
-      player.yaw = ev.yaw;
-      this.worldScene.setRaceCheckpoints([[ev.endX, this.network.getGroundHeight(ev.endX, ev.endZ, 'autumn'), ev.endZ]], 0, '#ff1464');
+      const endY = this.network.getGroundHeight(ev.endX, ev.endZ, 'autumn');
+      const route = this._updateRaceRoadHighlight(ev.x, ev.z, [[ev.endX, endY, ev.endZ]], '#ff1464');
+      let startYaw = ev.yaw;
+      for (let i = 1; i < route.length; i++) {
+        const dx = route[i].x - ev.x;
+        const dz = route[i].z - ev.z;
+        if (Math.hypot(dx, dz) >= 12) {
+          startYaw = Math.atan2(dx, dz);
+          break;
+        }
+      }
+      this._placeCarOnStart(player, ev.x, ev.z, startYaw);
+      this.worldScene.setRaceCheckpoints([[ev.endX, endY, ev.endZ]], 0, '#ff1464');
+      this._startCountdown();
       return {
         title: ev.name.toUpperCase(),
         subtitle: 'DRIFT ZONE AVVIATA',
@@ -242,10 +387,20 @@ export class OpenWorldEventController {
 
     if (ev.type === 'speed_zone' && ev.endX !== undefined && ev.endZ !== undefined) {
       this.activeKind = 'speed_zone';
-      player.pos.set(ev.x, ev.y, ev.z);
-      player.prevPos.copy(player.pos);
-      player.yaw = ev.yaw;
-      this.worldScene.setRaceCheckpoints([[ev.endX, this.network.getGroundHeight(ev.endX, ev.endZ, 'autumn'), ev.endZ]], 0, '#00d4ff');
+      const endY = this.network.getGroundHeight(ev.endX, ev.endZ, 'autumn');
+      const route = this._updateRaceRoadHighlight(ev.x, ev.z, [[ev.endX, endY, ev.endZ]], '#00d4ff');
+      let startYaw = ev.yaw;
+      for (let i = 1; i < route.length; i++) {
+        const dx = route[i].x - ev.x;
+        const dz = route[i].z - ev.z;
+        if (Math.hypot(dx, dz) >= 12) {
+          startYaw = Math.atan2(dx, dz);
+          break;
+        }
+      }
+      this._placeCarOnStart(player, ev.x, ev.z, startYaw);
+      this.worldScene.setRaceCheckpoints([[ev.endX, endY, ev.endZ]], 0, '#00d4ff');
+      this._startCountdown();
       return {
         title: ev.name.toUpperCase(),
         subtitle: 'SPEED ZONE AVVIATA',
@@ -297,7 +452,8 @@ export class OpenWorldEventController {
     this.checkpointIdx = 0;
     this.h2hRivalRemainingM = Math.hypot(tx - player.pos.x, tz - player.pos.z) * 1.12;
     this.worldScene.setRaceCheckpoints(this.waypoints, 0, '#ffb703');
-    this.worldScene.setGpsPath(this.network.computeGpsRoute(player.pos.x, player.pos.z, tx, tz));
+    this._updateRaceRoadHighlight(player.pos.x, player.pos.z, this.waypoints, '#ffb703');
+    this._startCountdown();
 
     return {
       title: `TESTA A TESTA VS ${rivalName}`,
@@ -442,7 +598,9 @@ export class OpenWorldEventController {
         this.speedSampleSum = 0;
         this.speedSampleCount = 0;
         if (ev.endX !== undefined && ev.endZ !== undefined) {
-          this.worldScene.setRaceCheckpoints([[ev.endX, this.network.getGroundHeight(ev.endX, ev.endZ, 'autumn'), ev.endZ]], 0, ev.color);
+          const endY = this.network.getGroundHeight(ev.endX, ev.endZ, 'autumn');
+          this.worldScene.setRaceCheckpoints([[ev.endX, endY, ev.endZ]], 0, ev.color);
+          this._updateRaceRoadHighlight(player.pos.x, player.pos.z, [[ev.endX, endY, ev.endZ]], ev.color);
         }
       }
     }
@@ -501,24 +659,28 @@ export class OpenWorldEventController {
           this.dragPhase = 'amber1';
           this.dragPhaseTimer = 0.5;
           this.worldScene.setDragTreeLight('amber1');
-          toasts.push({ title: 'PRONTO...', subtitle: 'AMBER 1', detail: '', accentColor: '#fbbf24', sound: 'tick' });
+          this.onCountdownBeep?.(false);
         } else if (this.dragPhase === 'amber1') {
           this.dragPhase = 'amber2';
           this.dragPhaseTimer = 0.5;
           this.worldScene.setDragTreeLight('amber2');
+          this.onCountdownBeep?.(false);
         } else if (this.dragPhase === 'amber2') {
           this.dragPhase = 'amber3';
           this.dragPhaseTimer = 0.5;
           this.worldScene.setDragTreeLight('amber3');
+          this.onCountdownBeep?.(false);
         } else if (this.dragPhase === 'amber3') {
           this.dragPhase = 'running';
           this.controlsLocked = false;
           this.dragGreenClock = 0;
+          this.goFlashTimer = 0.85;
           this.worldScene.setDragTreeLight('green');
-          toasts.push({ title: 'VIA!! FULL THROTTLE!', subtitle: 'LUCE VERDE', detail: '', accentColor: '#22c55e', sound: 'tick' });
+          this.onCountdownBeep?.(true);
         }
       }
     } else {
+      if (this.goFlashTimer > 0) this.goFlashTimer = Math.max(0, this.goFlashTimer - dt);
       this.dragGreenClock += dt;
       if (this.dragRtMs === null && (player.throttleInput > 0.25 || player.speed > 1.2)) {
         this.dragRtMs = Math.round(this.dragGreenClock * 1000);
@@ -559,6 +721,12 @@ export class OpenWorldEventController {
       this.dragPhase === 'amber1' ? 'amber1' :
       this.dragPhase === 'amber2' ? 'amber2' :
       this.dragPhase === 'amber3' ? 'amber3' : 'green';
+    const dragCountdownText =
+      this.dragPhase === 'staging' ? 'PRONTI' :
+      this.dragPhase === 'amber1' ? '3' :
+      this.dragPhase === 'amber2' ? '2' :
+      this.dragPhase === 'amber3' ? '1' :
+      this.goFlashTimer > 0 ? 'VIA!' : null;
 
     this.activeHud = {
       active: true,
@@ -571,6 +739,7 @@ export class OpenWorldEventController {
       secondaryLabel: 'DISTANZA',
       secondaryValue: `${Math.round(distRun)} / ${Math.round(this.dragTargetDistM)}m`,
       progressText: `0-100: ${this.drag0to100 ? this.drag0to100.toFixed(2) + 's' : '--'} · 0-200: ${this.drag0to200 ? this.drag0to200.toFixed(2) + 's' : '--'}`,
+      countdownText: dragCountdownText,
       dragTreeState: treeState,
       dragStats: {
         rtMs: this.dragRtMs,
@@ -584,38 +753,42 @@ export class OpenWorldEventController {
 
   private _updateDriftZone(dt: number, player: CarState, crMult: number, toasts: WorldToastEvent[]): void {
     const ev = this.activeEvent!;
-    this.timerSec += dt;
-    if (player.isDrifting) {
-      const ang = Math.min(58, player.driftAngleDeg ?? 0);
-      this.accumScore += ang * Math.abs(player.speed) * dt * 26;
-    }
-
+    const cd = this._stepCountdown(dt);
     const distToEnd = Math.hypot(player.pos.x - (ev.endX ?? 0), player.pos.z - (ev.endZ ?? 0));
-    if (distToEnd < 24) {
-      const score = Math.round(this.accumScore);
-      const stars = this._computeStars(score, ev.starTargets, false);
-      const cr = Math.round((4500 + stars * 6000) * crMult);
-      const xp = 1000 + stars * 1200;
-      this.career.profile.stats.totalDriftScore += score;
-      this._recordStunt(ev.id, score, stars);
-      this._award(cr, xp, stars * 12, player.team.id);
-      this.career.checkPlaylistProgress();
-      this.stuntCooldowns.set(ev.id, 10);
-      toasts.push({
-        title: `${ev.name.toUpperCase()} — ${score.toLocaleString()} PTS`,
-        subtitle: `DRIFT ZONE COMPLETATA (${stars}★)`,
-        detail: `+${cr.toLocaleString()} CR · +${xp.toLocaleString()} XP`,
-        stars,
-        accentColor: '#ff1464',
-        sound: 'fanfare'
-      });
-      this.cancelActiveEvent();
-      return;
-    }
 
-    if (this.timerSec > 110) {
-      this.cancelActiveEvent();
-      return;
+    if (!cd.locked) {
+      this.timerSec += dt;
+      if (player.isDrifting) {
+        const ang = Math.min(58, player.driftAngleDeg ?? 0);
+        this.accumScore += ang * Math.abs(player.speed) * dt * 26;
+      }
+
+      if (distToEnd < 24) {
+        const score = Math.round(this.accumScore);
+        const stars = this._computeStars(score, ev.starTargets, false);
+        const cr = Math.round((4500 + stars * 6000) * crMult);
+        const xp = 1000 + stars * 1200;
+        this.career.profile.stats.totalDriftScore += score;
+        this._recordStunt(ev.id, score, stars);
+        this._award(cr, xp, stars * 12, player.team.id);
+        this.career.checkPlaylistProgress();
+        this.stuntCooldowns.set(ev.id, 10);
+        toasts.push({
+          title: `${ev.name.toUpperCase()} — ${score.toLocaleString()} PTS`,
+          subtitle: `DRIFT ZONE COMPLETATA (${stars}★)`,
+          detail: `+${cr.toLocaleString()} CR · +${xp.toLocaleString()} XP`,
+          stars,
+          accentColor: '#ff1464',
+          sound: 'fanfare'
+        });
+        this.cancelActiveEvent();
+        return;
+      }
+
+      if (this.timerSec > 110) {
+        this.cancelActiveEvent();
+        return;
+      }
     }
 
     this.activeHud = {
@@ -628,42 +801,49 @@ export class OpenWorldEventController {
       primaryMetricValue: Math.round(this.accumScore).toLocaleString(),
       secondaryLabel: 'TRAGUARDO',
       secondaryValue: `${Math.round(distToEnd)}m`,
-      progressText: `1★ ${ev.starTargets[0].toLocaleString()} · 2★ ${ev.starTargets[1].toLocaleString()} · 3★ ${ev.starTargets[2].toLocaleString()}`
+      progressText: `1★ ${ev.starTargets[0].toLocaleString()} · 2★ ${ev.starTargets[1].toLocaleString()} · 3★ ${ev.starTargets[2].toLocaleString()}`,
+      countdownText: cd.text
     };
   }
 
   private _updateSpeedZone(dt: number, player: CarState, crMult: number, toasts: WorldToastEvent[]): void {
     const ev = this.activeEvent!;
-    this.timerSec += dt;
-    this.speedSampleSum += Math.abs(player.speed) * 3.6;
-    this.speedSampleCount++;
-    const avgKmh = this.speedSampleSum / Math.max(1, this.speedSampleCount);
+    const cd = this._stepCountdown(dt);
     const distToEnd = Math.hypot(player.pos.x - (ev.endX ?? 0), player.pos.z - (ev.endZ ?? 0));
 
-    if (distToEnd < 24) {
-      const avgRound = Math.round(avgKmh);
-      const stars = this._computeStars(avgRound, ev.starTargets, false);
-      const cr = Math.round((4500 + stars * 5500) * crMult);
-      const xp = 950 + stars * 1100;
-      this._recordStunt(ev.id, avgRound, stars);
-      this._award(cr, xp, stars * 10, player.team.id);
-      this.career.checkPlaylistProgress();
-      this.stuntCooldowns.set(ev.id, 10);
-      toasts.push({
-        title: `${ev.name.toUpperCase()} — MEDIA ${avgRound} KM/H`,
-        subtitle: `SPEED ZONE COMPLETATA (${stars}★)`,
-        detail: `+${cr.toLocaleString()} CR · +${xp.toLocaleString()} XP`,
-        stars,
-        accentColor: '#00d4ff',
-        sound: 'fanfare'
-      });
-      this.cancelActiveEvent();
-      return;
+    if (!cd.locked) {
+      this.timerSec += dt;
+      this.speedSampleSum += Math.abs(player.speed) * 3.6;
+      this.speedSampleCount++;
     }
+    const avgKmh = this.speedSampleCount > 0 ? this.speedSampleSum / this.speedSampleCount : 0;
 
-    if (this.timerSec > 90) {
-      this.cancelActiveEvent();
-      return;
+    if (!cd.locked) {
+      if (distToEnd < 24) {
+        const avgRound = Math.round(avgKmh);
+        const stars = this._computeStars(avgRound, ev.starTargets, false);
+        const cr = Math.round((4500 + stars * 5500) * crMult);
+        const xp = 950 + stars * 1100;
+        this._recordStunt(ev.id, avgRound, stars);
+        this._award(cr, xp, stars * 10, player.team.id);
+        this.career.checkPlaylistProgress();
+        this.stuntCooldowns.set(ev.id, 10);
+        toasts.push({
+          title: `${ev.name.toUpperCase()} — MEDIA ${avgRound} KM/H`,
+          subtitle: `SPEED ZONE COMPLETATA (${stars}★)`,
+          detail: `+${cr.toLocaleString()} CR · +${xp.toLocaleString()} XP`,
+          stars,
+          accentColor: '#00d4ff',
+          sound: 'fanfare'
+        });
+        this.cancelActiveEvent();
+        return;
+      }
+
+      if (this.timerSec > 90) {
+        this.cancelActiveEvent();
+        return;
+      }
     }
 
     this.activeHud = {
@@ -676,56 +856,64 @@ export class OpenWorldEventController {
       primaryMetricValue: `${Math.round(avgKmh)} km/h`,
       secondaryLabel: 'TRAGUARDO',
       secondaryValue: `${Math.round(distToEnd)}m`,
-      progressText: `Target 3★: ${ev.starTargets[2]} km/h`
+      progressText: `Target 3★: ${ev.starTargets[2]} km/h`,
+      countdownText: cd.text
     };
   }
 
   private _updateCheckpointRace(dt: number, player: CarState, crMult: number, toasts: WorldToastEvent[]): void {
     const ev = this.activeEvent!;
-    this.timerSec += dt;
+    const cd = this._stepCountdown(dt);
     const wp = this.waypoints[this.checkpointIdx];
     const dist = Math.hypot(player.pos.x - wp[0], player.pos.z - wp[2]);
 
-    if (dist < 22) {
-      this.checkpointIdx++;
-      if (this.checkpointIdx >= this.waypoints.length) {
-        const finalTime = this.timerSec;
-        const stars = this._computeStars(finalTime, ev.starTargets, true);
-        const isGoliath = ev.type === 'goliath';
-        const cr = Math.round(((isGoliath ? 85000 : 8500) + stars * (isGoliath ? 25000 : 9000)) * crMult);
-        const xp = (isGoliath ? 12000 : 2200) + stars * (isGoliath ? 4000 : 1800);
-        const fp = isGoliath ? 80 + stars * 25 : stars * 18;
-        this._recordStunt(ev.id, Number(finalTime.toFixed(2)), stars, true);
-        this.career.profile.stats.racesCompleted++;
-        if (stars >= 1) this.career.profile.stats.wins++;
-        if (isGoliath) {
-          this.career.profile.stats.goliathCompleted = (this.career.profile.stats.goliathCompleted || 0) + 1;
-          this.career.profile.wheelspins += 2;
+    if (!cd.locked) {
+      this.timerSec += dt;
+
+      if (dist < 22) {
+        this.checkpointIdx++;
+        if (this.checkpointIdx >= this.waypoints.length) {
+          const finalTime = this.timerSec;
+          const stars = this._computeStars(finalTime, ev.starTargets, true);
+          const isGoliath = ev.type === 'goliath';
+          const cr = Math.round(((isGoliath ? 85000 : 8500) + stars * (isGoliath ? 25000 : 9000)) * crMult);
+          const xp = (isGoliath ? 12000 : 2200) + stars * (isGoliath ? 4000 : 1800);
+          const fp = isGoliath ? 80 + stars * 25 : stars * 18;
+          this._recordStunt(ev.id, Number(finalTime.toFixed(2)), stars, true);
+          this.career.profile.stats.racesCompleted++;
+          if (stars >= 1) this.career.profile.stats.wins++;
+          if (isGoliath) {
+            this.career.profile.stats.goliathCompleted = (this.career.profile.stats.goliathCompleted || 0) + 1;
+            this.career.profile.wheelspins += 2;
+          }
+          this._award(cr, xp, fp, player.team.id);
+          this.career.checkPlaylistProgress();
+          toasts.push({
+            title: `${ev.name.toUpperCase()} — ${finalTime.toFixed(2)}s!`,
+            subtitle: isGoliath ? `THE GOLIATH COMPLETATO! (+2 WHEELSPIN)` : stars >= 2 ? `VITTORIA HORIZON (${stars}★)` : `EVENTO COMPLETATO (${stars}★)`,
+            detail: `+${cr.toLocaleString()} CR · +${xp.toLocaleString()} XP · Target 3★: ${ev.starTargets[2]}s`,
+            stars,
+            accentColor: ev.color,
+            sound: isGoliath ? 'barn' : 'fanfare'
+          });
+          this.cancelActiveEvent();
+          return;
+        } else {
+          this.worldScene.setRaceCheckpoints(this.waypoints, this.checkpointIdx, ev.color);
+          this._updateRaceRoadHighlight(player.pos.x, player.pos.z, this.waypoints.slice(this.checkpointIdx), ev.color);
+          toasts.push({
+            title: `CHECKPOINT ${this.checkpointIdx}/${this.waypoints.length}`,
+            subtitle: `SPLIT: ${this.timerSec.toFixed(2)}s`,
+            detail: '',
+            accentColor: ev.color,
+            sound: 'tick'
+          });
         }
-        this._award(cr, xp, fp, player.team.id);
-        this.career.checkPlaylistProgress();
-        toasts.push({
-          title: `${ev.name.toUpperCase()} — ${finalTime.toFixed(2)}s!`,
-          subtitle: isGoliath ? `THE GOLIATH COMPLETATO! (+2 WHEELSPIN)` : stars >= 2 ? `VITTORIA HORIZON (${stars}★)` : `EVENTO COMPLETATO (${stars}★)`,
-          detail: `+${cr.toLocaleString()} CR · +${xp.toLocaleString()} XP · Target 3★: ${ev.starTargets[2]}s`,
-          stars,
-          accentColor: ev.color,
-          sound: isGoliath ? 'barn' : 'fanfare'
-        });
-        this.cancelActiveEvent();
-        return;
-      } else {
-        this.worldScene.setRaceCheckpoints(this.waypoints, this.checkpointIdx, ev.color);
-        toasts.push({
-          title: `CHECKPOINT ${this.checkpointIdx}/${this.waypoints.length}`,
-          subtitle: `SPLIT: ${this.timerSec.toFixed(2)}s`,
-          detail: '',
-          accentColor: ev.color,
-          sound: 'tick'
-        });
       }
     }
 
+    const curWp = this.waypoints[this.checkpointIdx];
+    const curDist = Math.hypot(player.pos.x - curWp[0], player.pos.z - curWp[2]);
     const sectorNum = Math.min(5, Math.floor((this.checkpointIdx / Math.max(1, this.waypoints.length)) * 5) + 1);
     this.activeHud = {
       active: true,
@@ -736,88 +924,94 @@ export class OpenWorldEventController {
       primaryMetricLabel: 'CRONOMETRO',
       primaryMetricValue: `${this.timerSec.toFixed(2)}s`,
       secondaryLabel: 'PROSSIMO GATE',
-      secondaryValue: `${Math.round(dist)}m`,
-      progressText: `CHECKPOINT ${this.checkpointIdx + 1} / ${this.waypoints.length}`
+      secondaryValue: `${Math.round(curDist)}m`,
+      progressText: `CHECKPOINT ${this.checkpointIdx + 1} / ${this.waypoints.length}`,
+      countdownText: cd.text
     };
   }
 
   private _updateForzathonLive(dt: number, player: CarState, crMult: number, toasts: WorldToastEvent[]): void {
-    this.flTimeLeftSec -= dt;
+    const cd = this._stepCountdown(dt);
     const speedKmh = Math.abs(player.speed) * 3.6;
-
-    if (this.flTimeLeftSec <= 0) {
-      toasts.push({
-        title: 'FORZATHON LIVE TERMINATO',
-        subtitle: `ARRIVATO AL ROUND ${this.flRound}/3`,
-        detail: `+${this.flRound * 25} FP guadagnati!`,
-        accentColor: '#ef4444',
-        sound: 'tick'
-      });
-      this._award(this.flRound * 4500, this.flRound * 800, this.flRound * 25, player.team.id);
-      this.cancelActiveEvent();
-      return;
-    }
 
     let target = 1200;
     let label = 'ROUND 1/3 · SPRINT >180 KM/H';
     let unit = 'm';
 
-    if (this.flRound === 1) {
-      if (speedKmh >= 180) {
-        this.flRoundProgress += Math.abs(player.speed) * dt;
-      }
-      target = 1200;
-      label = 'ROUND 1/3 · SPRINT >180 KM/H';
-      unit = 'm';
-    } else if (this.flRound === 2) {
-      if (player.isDrifting) {
-        this.flRoundProgress += Math.min(55, player.driftAngleDeg ?? 0) * Math.abs(player.speed) * dt * 28;
-      }
+    if (this.flRound === 2) {
       target = 25000;
       label = 'ROUND 2/3 · DRIFT CHALLENGE';
       unit = 'pts';
-    } else {
-      if (player.airborne) {
-        this.flRoundProgress += Math.abs(player.speed) * dt * 2.5;
-      } else if (speedKmh >= 220) {
-        this.flRoundProgress += Math.abs(player.speed) * dt * 0.6;
-      }
+    } else if (this.flRound === 3) {
       target = 800;
       label = 'ROUND 3/3 · AIR & HYPER SPEED';
       unit = 'pts';
     }
 
-    if (this.flRoundProgress >= target) {
-      if (this.flRound < 3) {
-        this.flRound = (this.flRound + 1) as 2 | 3;
-        this.flRoundProgress = 0;
+    if (!cd.locked) {
+      this.flTimeLeftSec -= dt;
+
+      if (this.flTimeLeftSec <= 0) {
         toasts.push({
-          title: `FORZATHON ROUND ${this.flRound - 1} COMPLETATO!`,
-          subtitle: this.flRound === 2 ? 'AVANTI: ROUND 2/3 — DRIFT 25.000 PTS' : 'FINALE: ROUND 3/3 — SALTI & ALTA VELOCITÀ!',
-          detail: `Tempo residuo: ${Math.ceil(this.flTimeLeftSec)}s`,
-          accentColor: '#ff1464',
-          sound: 'fanfare'
+          title: 'FORZATHON LIVE TERMINATO',
+          subtitle: `ARRIVATO AL ROUND ${this.flRound}/3`,
+          detail: `+${this.flRound * 25} FP guadagnati!`,
+          accentColor: '#ef4444',
+          sound: 'tick'
         });
-      } else {
-        const cr = Math.round(35000 * crMult);
-        this.career.profile.superWheelspins += 1;
-        this._award(cr, 5000, 150, player.team.id);
-        this.career.checkPlaylistProgress();
-        toasts.push({
-          title: 'FORZATHON LIVE COMPLETATO (3/3)!',
-          subtitle: '+150 FP · +1 SUPER WHEELSPIN!',
-          detail: `+${cr.toLocaleString()} CR · +5.000 XP`,
-          stars: 3,
-          accentColor: '#ffb703',
-          sound: 'barn'
-        });
+        this._award(this.flRound * 4500, this.flRound * 800, this.flRound * 25, player.team.id);
         this.cancelActiveEvent();
         return;
       }
+
+      if (this.flRound === 1) {
+        if (speedKmh >= 180) {
+          this.flRoundProgress += Math.abs(player.speed) * dt;
+        }
+      } else if (this.flRound === 2) {
+        if (player.isDrifting) {
+          this.flRoundProgress += Math.min(55, player.driftAngleDeg ?? 0) * Math.abs(player.speed) * dt * 28;
+        }
+      } else {
+        if (player.airborne) {
+          this.flRoundProgress += Math.abs(player.speed) * dt * 2.5;
+        } else if (speedKmh >= 220) {
+          this.flRoundProgress += Math.abs(player.speed) * dt * 0.6;
+        }
+      }
+
+      if (this.flRoundProgress >= target) {
+        if (this.flRound < 3) {
+          this.flRound = (this.flRound + 1) as 2 | 3;
+          this.flRoundProgress = 0;
+          toasts.push({
+            title: `FORZATHON ROUND ${this.flRound - 1} COMPLETATO!`,
+            subtitle: this.flRound === 2 ? 'AVANTI: ROUND 2/3 — DRIFT 25.000 PTS' : 'FINALE: ROUND 3/3 — SALTI & ALTA VELOCITÀ!',
+            detail: `Tempo residuo: ${Math.ceil(this.flTimeLeftSec)}s`,
+            accentColor: '#ff1464',
+            sound: 'fanfare'
+          });
+        } else {
+          const cr = Math.round(35000 * crMult);
+          this.career.profile.superWheelspins += 1;
+          this._award(cr, 5000, 150, player.team.id);
+          this.career.checkPlaylistProgress();
+          toasts.push({
+            title: 'FORZATHON LIVE COMPLETATO (3/3)!',
+            subtitle: '+150 FP · +1 SUPER WHEELSPIN!',
+            detail: `+${cr.toLocaleString()} CR · +5.000 XP`,
+            stars: 3,
+            accentColor: '#ffb703',
+            sound: 'barn'
+          });
+          this.cancelActiveEvent();
+          return;
+        }
+      }
     }
 
-    const mins = Math.floor(this.flTimeLeftSec / 60);
-    const secs = Math.floor(this.flTimeLeftSec % 60).toString().padStart(2, '0');
+    const mins = Math.floor(Math.max(0, this.flTimeLeftSec) / 60);
+    const secs = Math.floor(Math.max(0, this.flTimeLeftSec) % 60).toString().padStart(2, '0');
     this.activeHud = {
       active: true,
       title: 'FORZATHON LIVE',
@@ -828,46 +1022,51 @@ export class OpenWorldEventController {
       primaryMetricValue: `${Math.round(this.flRoundProgress).toLocaleString()} / ${target.toLocaleString()} ${unit}`,
       secondaryLabel: 'TIMER',
       secondaryValue: `${mins}:${secs}`,
-      progressText: `ROUND ${this.flRound} DI 3 · PREMIO: +150 FP & SUPER WHEELSPIN`
+      progressText: `ROUND ${this.flRound} DI 3 · PREMIO: +150 FP & SUPER WHEELSPIN`,
+      countdownText: cd.text
     };
   }
 
   private _updateHeadToHead(dt: number, player: CarState, crMult: number, toasts: WorldToastEvent[]): void {
-    this.timerSec += dt;
-    this.h2hRivalRemainingM = Math.max(0, this.h2hRivalRemainingM - this.h2hRivalSpeedMS * dt);
+    const cd = this._stepCountdown(dt);
     const wp = this.waypoints[0];
     const dist = Math.hypot(player.pos.x - wp[0], player.pos.z - wp[2]);
 
-    if (dist < 26) {
-      const won = this.h2hRivalRemainingM > 0;
-      const cr = Math.round((won ? 12000 : 3500) * crMult);
-      const xp = won ? 2800 : 800;
-      if (won) this.career.profile.stats.wins++;
-      this._award(cr, xp, won ? 25 : 5, player.team.id);
-      this.career.checkPlaylistProgress();
-      toasts.push({
-        title: won ? `VITTORIA TESTA A TESTA!` : `SCONFITTA CONTRO ${this.h2hTargetName}`,
-        subtitle: `TEMPO: ${this.timerSec.toFixed(2)}s`,
-        detail: `+${cr.toLocaleString()} CR · +${xp.toLocaleString()} XP`,
-        stars: won ? 3 : 1,
-        accentColor: won ? '#ffb703' : '#ef4444',
-        sound: 'fanfare'
-      });
-      this.cancelActiveEvent();
-      return;
-    }
+    if (!cd.locked) {
+      this.timerSec += dt;
+      this.h2hRivalRemainingM = Math.max(0, this.h2hRivalRemainingM - this.h2hRivalSpeedMS * dt);
 
-    if (this.h2hRivalRemainingM <= 0 && this.timerSec > 8) {
-      toasts.push({
-        title: `${this.h2hTargetName} HA VINTO IL DUELLO`,
-        subtitle: `TI MANCAVANO ${Math.round(dist)}m`,
-        detail: `+2.500 CR Premio Partecipazione`,
-        accentColor: '#ef4444',
-        sound: 'tick'
-      });
-      this._award(2500, 400, 0, player.team.id);
-      this.cancelActiveEvent();
-      return;
+      if (dist < 26) {
+        const won = this.h2hRivalRemainingM > 0;
+        const cr = Math.round((won ? 12000 : 3500) * crMult);
+        const xp = won ? 2800 : 800;
+        if (won) this.career.profile.stats.wins++;
+        this._award(cr, xp, won ? 25 : 5, player.team.id);
+        this.career.checkPlaylistProgress();
+        toasts.push({
+          title: won ? `VITTORIA TESTA A TESTA!` : `SCONFITTA CONTRO ${this.h2hTargetName}`,
+          subtitle: `TEMPO: ${this.timerSec.toFixed(2)}s`,
+          detail: `+${cr.toLocaleString()} CR · +${xp.toLocaleString()} XP`,
+          stars: won ? 3 : 1,
+          accentColor: won ? '#ffb703' : '#ef4444',
+          sound: 'fanfare'
+        });
+        this.cancelActiveEvent();
+        return;
+      }
+
+      if (this.h2hRivalRemainingM <= 0 && this.timerSec > 8) {
+        toasts.push({
+          title: `${this.h2hTargetName} HA VINTO IL DUELLO`,
+          subtitle: `TI MANCAVANO ${Math.round(dist)}m`,
+          detail: `+2.500 CR Premio Partecipazione`,
+          accentColor: '#ef4444',
+          sound: 'tick'
+        });
+        this._award(2500, 400, 0, player.team.id);
+        this.cancelActiveEvent();
+        return;
+      }
     }
 
     const gapM = Math.round(this.h2hRivalRemainingM - dist);
@@ -881,7 +1080,8 @@ export class OpenWorldEventController {
       primaryMetricValue: `${Math.round(dist)}m`,
       secondaryLabel: 'DISTACCO',
       secondaryValue: gapM >= 0 ? `+${gapM}m` : `${gapM}m`,
-      progressText: `CRONO ${this.timerSec.toFixed(1)}s`
+      progressText: `CRONO ${this.timerSec.toFixed(1)}s`,
+      countdownText: cd.text
     };
   }
 }

@@ -103,10 +103,14 @@
         <div id="fh4-hud-fps" class="fh4-hud-chip fh4-chip-fps">60 FPS · 16.6ms</div>
       </div>
 
-      <!-- Center Celebration Toast (PR Stunts, Barn Finds, Bonus Boards, Level Up) & Forza Link Quick-Chat -->
+      <!-- Center Celebration Toast (PR Stunts, Barn Finds, Bonus Boards, Level Up), Countdown & Forza Link Quick-Chat -->
+      <div id="fh4-countdown-overlay" class="fh4-countdown-overlay hidden"><div class="fh4-cd-num" id="fh4-cd-num">3</div></div>
       <div id="fh4-world-toast" class="fh4-world-toast hidden"></div>
       <div id="fh4-quickchat-toast" class="fh4-quickchat-toast hidden"></div>
       <div id="fh4-rewind-banner" class="fh4-rewind-banner hidden">RIAVVOLGIMENTO FORZA IN CORSO...</div>
+
+      <!-- In-Game Right-Side Event Preview Card (Zero Blur! Appears when driving near an Event Portal) -->
+      <aside id="fh4-portal-card" class="fh4-portal-card hidden"></aside>
 
       <!-- Forza Live Telemetry Drawer (Toggle with [L]) -->
       <div id="fh4-telemetry-drawer" class="fh4-telemetry-drawer hidden">
@@ -135,7 +139,7 @@
         </div>
       </div>
 
-      <!-- Bottom Center: Event Portal Prompt & Head-to-Head Rival Prompt -->
+      <!-- Bottom Center: House Driveway Prompt & Head-to-Head Rival Prompt -->
       <div class="fh4-bottom-center">
         <div id="fh4-portal-prompt" class="fh4-portal-prompt hidden"></div>
         <div id="fh4-h2h-prompt" class="fh4-h2h-prompt hidden"></div>
@@ -174,6 +178,7 @@
         <h2>SESSIONE IN PAUSA</h2>
         <div class="fh4-dialog-stack">
           <button class="fh4-btn-primary" id="fh4-pause-resume">RIPRENDI GUIDA [ESC]</button>
+          <button class="fh4-btn-danger hidden" id="fh4-pause-cancel-event">ABBANDONA EVENTO ATTIVO</button>
           <button class="fh4-btn-cyan" id="fh4-pause-settings">IMPOSTAZIONI GRAFICA, HUD &amp; COMANDI</button>
           <button class="fh4-btn-secondary" id="fh4-pause-map">APRI MAPPA DEL MONDO [M]</button>
           <button class="fh4-btn-secondary" id="fh4-pause-photo">MODALITÀ FOTO &amp; DRONE [F]</button>

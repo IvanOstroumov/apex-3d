@@ -45,6 +45,7 @@ import {
   seasonIcon,
   uiIcon
 } from './icons';
+import { FEATURED_OW_EVENTS } from '../core/eventCatalog';
 
 export type HorizonTabId =
   | 'home'
@@ -108,120 +109,6 @@ const SEASON_LABELS: Record<SeasonType, string> = {
   autumn: 'AUTUNNO',
   winter: 'INVERNO'
 };
-
-interface EventRichMeta {
-  evId: string;
-  badge: string;
-  accent: string;
-  photo: string;
-  gallery: string[];
-  location: string;
-  routeDesc: string;
-  howToWin: string;
-}
-
-const FEATURED_OW_EVENTS: EventRichMeta[] = [
-  {
-    evId: 'race_goliath',
-    badge: 'THE GOLIATH · 18 KM',
-    accent: '#ffb703',
-    photo: './assets/events/goliath_v30.webp',
-    gallery: ['./assets/events/goliath_v30.webp', './assets/events/downtown_v30.webp', './assets/events/canyon_v30.webp'],
-    location: 'Giro Completo Horizon Valley (Tutti i 10 Biomi · 28 Checkpoint)',
-    routeDesc: 'L’endurance leggendaria da oltre 18 km che attraversa il Ponte Sospeso 800m, Costa Azzurra, Neon Downtown, Horizon Stunt Stadium, Passo Alpino, Red Canyon e Lago Smeraldo!',
-    howToWin: 'Taglia tutti i 28 checkpoint senza errori per incassare +85.000 CR, +2 Horizon Wheelspin e completare la sfida Leggenda della Playlist!'
-  },
-  {
-    evId: 'forzathon_live_hub',
-    badge: 'FORZATHON LIVE · 3 ROUND',
-    accent: '#ff1464',
-    photo: './assets/events/stadium_v30.webp',
-    gallery: ['./assets/events/stadium_v30.webp', './assets/events/roof_v30.webp', './assets/events/festival.webp'],
-    location: 'Horizon Festival Arena · Evento a Tempo 3 Round',
-    routeDesc: 'Sfida continua in 3 round consecutivi (Sprint >180 km/h → Drift 25.000 pts → Salti & Alta Velocità) con timer globale da 4 minuti.',
-    howToWin: 'Supera tutti e 3 i round prima dello scadere del tempo per vincere subito +150 Forzathon Points, +35.000 CR e 1 Super Wheelspin!'
-  },
-  {
-    evId: 'ds_downtown_roof',
-    badge: 'SALTO TETTO DOWNTOWN',
-    accent: '#00d4ff',
-    photo: './assets/events/roof_v30.webp',
-    gallery: ['./assets/events/roof_v30.webp', './assets/events/downtown_v30.webp', './assets/events/downtown_night_v30.webp'],
-    location: 'Coastal City · Parcheggio Multipiano Gymkhana (Quota 10.4m)',
-    routeDesc: 'Sali sulla rampa del parcheggio multipiano di Downtown, attraversa il tetto Neon Gymkhana e lanciati nel vuoto sopra il Boulevard tra i grattacieli!',
-    howToWin: 'Sfrutta tutta la lunghezza del tetto per lanciarti oltre i 200 km/h e superare i 240 metri per le 3 stelle.'
-  },
-  {
-    evId: 'race_baja_canyon',
-    badge: 'RED CANYON BAJA 500',
-    accent: '#f97316',
-    photo: './assets/events/canyon_v30.webp',
-    gallery: ['./assets/events/canyon_v30.webp', './assets/events/goliath_v30.webp', './assets/events/alpine.webp'],
-    location: 'Red Canyon & Baja Desert · Arco Naturale & Parco Eolico',
-    routeDesc: 'Rally ad alta velocità sulla sabbia rossa del Canyon passando sotto l’Arco Naturale in roccia e sotto le 18 turbine eoliche giganti.',
-    howToWin: 'Usa AWD, Gomme Rally e Sospensioni Offroad per mantenere massima trazione su sabbia e sterrato.'
-  },
-  {
-    evId: 'race_stadium_gp',
-    badge: 'AUTODROMO HORIZON CUP',
-    accent: '#10b981',
-    photo: './assets/events/stadium_v30.webp',
-    gallery: ['./assets/events/stadium_v30.webp', './assets/events/monza.webp', './assets/events/festival.webp'],
-    location: 'Horizon Stunt Stadium · Circuito Permanente Nord-Est',
-    routeDesc: 'Circuito asfaltato velocissimo con cordoli racing che circonda la colossale Arena Stunt illuminata da 8 torri faro.',
-    howToWin: 'Sfrutta l’aerodinamica in curva veloce e stacca al limite sui cordoli rosso-bianchi per scendere sotto i 50 secondi.'
-  },
-  {
-    evId: 'drag_quarter',
-    badge: 'DRAG 1/4 MIGLIO',
-    accent: '#f97316',
-    photo: './assets/events/drag.webp',
-    gallery: ['./assets/events/drag.webp', './assets/events/festival.webp', './assets/events/sprint.webp'],
-    location: 'Aeroporto Horizon · Pista Principale 402m',
-    routeDesc: 'Sfida pura di accelerazione da fermo sulla pista in cemento dell’Aeroporto Horizon con semaforo NHRA Christmas Tree reale.',
-    howToWin: 'Scatta appena si accende la luce VERDE senza anticipare. Usa trazione AWD e gomme Slick in Officina per scendere sotto i 9.5 secondi!'
-  },
-  {
-    evId: 'dz_port_park',
-    badge: 'DRIFT ZONE',
-    accent: '#ff1464',
-    photo: './assets/events/drift.webp',
-    gallery: ['./assets/events/drift.webp', './assets/events/rain.webp', './assets/events/festival.webp'],
-    location: 'Porto Industriale & Piazzale Container',
-    routeDesc: 'Percorso tecnico tra container e gru portuali disegnato per concatenare derapate lunghe e cambi di direzione fluidi.',
-    howToWin: 'Mantieni un angolo di sbandata tra 20° e 55° usando [SPAZIO] per iniziare il traverso e dosando gas e controsterzo.'
-  },
-  {
-    evId: 'hillclimb_alpine',
-    badge: 'SCALATA 12 TORNANTI',
-    accent: '#22c55e',
-    photo: './assets/events/tunnel_v30.webp',
-    gallery: ['./assets/events/tunnel_v30.webp', './assets/events/alpine.webp', './assets/events/winter.webp'],
-    location: 'Passo Alpino · 12 Tornanti · 2 Tunnel 3D · Quota 140m',
-    routeDesc: 'Salita mozzafiato stile Passo dello Stelvio con 12 tornanti, Borgo Alpino San Marco e 2 nuovi tunnel 3D con eco reale dello scarico!',
-    howToWin: 'Frena dritto prima di ogni tornante, sfiora l’Apex interno e goditi il rombo nei tunnel alpini.'
-  },
-  {
-    evId: 'race_street_scene',
-    badge: 'MIDNIGHT NEON DOWNTOWN',
-    accent: '#a855f7',
-    photo: './assets/events/downtown_night_v30.webp',
-    gallery: ['./assets/events/downtown_night_v30.webp', './assets/events/downtown_v30.webp', './assets/events/roof_v30.webp'],
-    location: 'Coastal City & Grattacieli Neon',
-    routeDesc: 'Gara clandestina notturna ad alta tensione tra i grattacieli illuminati di Coastal City, gli skybridge neon e il traffico aperto.',
-    howToWin: 'Attenzione agli incroci a 90° e alle volanti Interceptor: traiettorie pulite e gas spalancato sui rettilinei.'
-  },
-  {
-    evId: 'race_dirt_rally',
-    badge: 'DIRT RALLY',
-    accent: '#eab308',
-    photo: './assets/events/winter.webp',
-    gallery: ['./assets/events/winter.webp', './assets/events/alpine.webp', './assets/events/desert_gp.webp'],
-    location: 'Sentieri Sterrati del Lago Smeraldo',
-    routeDesc: 'Speciale Rally mista su sterrato, fango e ghiaia attorno al Lago Smeraldo.',
-    howToWin: 'Monta Pneumatici Rally e Sospensioni Offroad + Trazione AWD in Officina per avere trazione totale.'
-  }
-];
 
 const GP_TRACK_RICH: Record<string, { photo: string; gallery: string[]; desc: string; tip: string }> = {
   monza: {

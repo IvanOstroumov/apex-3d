@@ -338,6 +338,46 @@ export class HorizonWorldNetwork {
   private readonly obsGridCells: number[][];
   public readonly obstacles: WorldObstacle[] = [];
 
+  // Exact baked visual terrain mesh heightfield (1:1 barycentric triangle match with Three.js PlaneGeometry -> ZERO underground clipping!)
+  private terrainOrigin = -3000;
+  private terrainSpan = 6000;
+  private terrainCells = 0;
+  private terrainHeights: Float32Array | null = null;
+
+  public setTerrainHeightfield(origin: number, span: number, cellsPerSide: number, heights: Float32Array): void {
+    this.terrainOrigin = origin;
+    this.terrainSpan = span;
+    this.terrainCells = cellsPerSide;
+    this.terrainHeights = heights;
+  }
+
+  /**
+   * Samples the EXACT rendered Three.js PlaneGeometry triangle height at (x, z) in O(1).
+   * Eliminates ANY mismatch between analytical terrain equations and tessellated landscape triangles!
+   */
+  public sampleVisualTerrainHeight(x: number, z: number): number | null {
+    const heights = this.terrainHeights;
+    const N = this.terrainCells;
+    if (!heights || N <= 0) return null;
+    const gx = ((x - this.terrainOrigin) / this.terrainSpan) * N;
+    const gz = ((z - this.terrainOrigin) / this.terrainSpan) * N;
+    const ix = Math.max(0, Math.min(N - 1, Math.floor(gx)));
+    const iz = Math.max(0, Math.min(N - 1, Math.floor(gz)));
+    const fx = Math.max(0, Math.min(1, gx - ix));
+    const fz = Math.max(0, Math.min(1, gz - iz));
+    const stride = N + 1;
+    const idxA = iz * stride + ix;
+    const ha = heights[idxA];           // (0, 0)
+    const hd = heights[idxA + 1];       // (1, 0)
+    const hb = heights[idxA + stride];  // (0, 1)
+    const hc = heights[idxA + stride + 1]; // (1, 1)
+    // Exact Three.js PlaneGeometry diagonal split (a-b-d for fx+fz<=1, b-c-d for fx+fz>1)
+    if (fx + fz <= 1.0) {
+      return ha + fx * (hd - ha) + fz * (hb - ha);
+    }
+    return hc + (1.0 - fx) * (hb - hc) + (1.0 - fz) * (hd - hc);
+  }
+
   constructor() {
     this.gridCells = Array.from({ length: this.gridSize * this.gridSize }, () => []);
     this.obsGridCells = Array.from({ length: this.obsGridSize * this.obsGridSize }, () => []);
@@ -1709,10 +1749,17 @@ export class HorizonWorldNetwork {
 
   /**
    * Unified continuous surface height at (x, z) used identically by Terrain Mesh,
-   * ALL Trees/Bushes/Rocks/Buildings, AND Physics — guaranteeing ZERO floating props!
+   * ALL Trees/Bushes/Rocks/Buildings, AND Physics — guaranteeing ZERO underground clipping
+   * and ZERO floating props!
    */
   public getGroundHeight(x: number, z: number, season: SeasonType, forTerrainMesh = false, refY = -999): number {
-    let h = getBaseTerrainHeight(x, z);
+    // Once the terrain mesh heightfield is baked, forTerrainMesh queries return the EXACT visual triangle height!
+    const bakedMeshH = this.sampleVisualTerrainHeight(x, z);
+    if (forTerrainMesh && bakedMeshH !== null) {
+      return bakedMeshH;
+    }
+
+    let h = bakedMeshH !== null ? bakedMeshH : getBaseTerrainHeight(x, z);
 
     // Emerald Lake surface: frozen driveable ice in winter, shallow ford otherwise
     const dLake = Math.hypot(x - LAKE_CENTER_X, z - LAKE_CENTER_Z);
@@ -1729,21 +1776,43 @@ export class HorizonWorldNetwork {
     const nr = this.findNearestRoad(x, z);
     if (nr.seg) {
       const hw = nr.seg.halfWidth;
-      if (nr.seg.isBridge) {
-        if (!forTerrainMesh && nr.dist <= hw + 0.8) {
-          h = nr.roadY;
+      if (forTerrainMesh) {
+        // Baking phase (before terrainHeights exists): carve terrain cleanly beneath road ribbons
+        if (!nr.seg.isBridge) {
+          if (nr.dist <= hw) {
+            h = nr.roadY - 0.56;
+          } else if (nr.dist < hw + 16) {
+            h = Math.min(h, nr.roadY - 0.62);
+          } else if (nr.dist < hw + 36) {
+            const blend = smoothstep(hw + 16, hw + 36, nr.dist);
+            const carvedY = Math.min(h, nr.roadY - 0.62);
+            h = carvedY * (1 - blend) + h * blend;
+          }
         }
       } else {
-        if (nr.dist <= hw) {
-          h = forTerrainMesh ? nr.roadY - 0.42 : nr.roadY;
-        } else if (nr.dist < hw + 15) {
-          const tShoulder = smoothstep(hw, hw + 4.5, nr.dist);
-          const carvedShoulder = Math.min(h, nr.roadY - 0.50);
-          h = forTerrainMesh ? carvedShoulder : (nr.roadY * (1 - tShoulder) + carvedShoulder * tShoulder);
-        } else if (nr.dist < hw + 34) {
-          const blend = smoothstep(hw + 15, hw + 34, nr.dist);
-          const carvedY = Math.min(h, nr.roadY - 0.50);
-          h = carvedY * (1 - blend) + h * blend;
+        // Runtime physics & placement: road ribbon renders at roadY + 0.30m!
+        const roadTopY = nr.roadY + 0.28;
+        if (nr.seg.isBridge) {
+          if (nr.dist <= hw + 0.9) {
+            h = roadTopY;
+          }
+        } else {
+          if (nr.dist <= hw) {
+            // Never sink below either the visible asphalt deck OR an overlapping hillside triangle
+            h = Math.max(h, roadTopY);
+          } else if (nr.dist < hw + 3.4) {
+            const tShoulder = smoothstep(hw, hw + 3.4, nr.dist);
+            const blended = roadTopY * (1 - tShoulder) + h * tShoulder;
+            h = Math.max(h, blended);
+          } else if (bakedMeshH === null && nr.dist < hw + 15) {
+            const tShoulder = smoothstep(hw, hw + 4.5, nr.dist);
+            const carvedShoulder = Math.min(h, nr.roadY - 0.50);
+            h = roadTopY * (1 - tShoulder) + carvedShoulder * tShoulder;
+          } else if (bakedMeshH === null && nr.dist < hw + 34) {
+            const blend = smoothstep(hw + 15, hw + 34, nr.dist);
+            const carvedY = Math.min(h, nr.roadY - 0.50);
+            h = carvedY * (1 - blend) + h * blend;
+          }
         }
       }
     }
@@ -1804,7 +1873,8 @@ export class HorizonWorldNetwork {
     const nr = this.findNearestRoad(x, z);
     let onRoad = Boolean(nr.seg && nr.dist <= nr.seg.halfWidth + 0.6);
 
-    let h = getBaseTerrainHeight(x, z);
+    const bakedMeshH = this.sampleVisualTerrainHeight(x, z);
+    let h = bakedMeshH !== null ? bakedMeshH : getBaseTerrainHeight(x, z);
     const dLake = Math.hypot(x - LAKE_CENTER_X, z - LAKE_CENTER_Z);
     if (dLake < LAKE_RADIUS) {
       h = Math.max(h, season === 'winter' ? 0.25 : -0.55);
@@ -1816,16 +1886,21 @@ export class HorizonWorldNetwork {
 
     if (nr.seg) {
       const hw = nr.seg.halfWidth;
+      const roadTopY = nr.roadY + 0.28;
       if (nr.seg.isBridge) {
-        if (nr.dist <= hw + 0.9) h = nr.roadY;
+        if (nr.dist <= hw + 0.9) h = roadTopY;
       } else {
         if (nr.dist <= hw) {
-          h = nr.roadY;
-        } else if (nr.dist < hw + 15) {
+          h = Math.max(h, roadTopY);
+        } else if (nr.dist < hw + 3.4) {
+          const tShoulder = smoothstep(hw, hw + 3.4, nr.dist);
+          const blended = roadTopY * (1 - tShoulder) + h * tShoulder;
+          h = Math.max(h, blended);
+        } else if (bakedMeshH === null && nr.dist < hw + 15) {
           const tShoulder = smoothstep(hw, hw + 4.5, nr.dist);
           const carvedShoulder = Math.min(h, nr.roadY - 0.50);
-          h = nr.roadY * (1 - tShoulder) + carvedShoulder * tShoulder;
-        } else if (nr.dist < hw + 34) {
+          h = roadTopY * (1 - tShoulder) + carvedShoulder * tShoulder;
+        } else if (bakedMeshH === null && nr.dist < hw + 34) {
           const blend = smoothstep(hw + 15, hw + 34, nr.dist);
           const carvedY = Math.min(h, nr.roadY - 0.50);
           h = carvedY * (1 - blend) + h * blend;

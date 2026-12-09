@@ -472,6 +472,49 @@ function createTreeBillboardTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createRacingLineTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 256);
+
+  // Soft glowing translucent road carpet
+  const bgGrad = ctx.createLinearGradient(0, 0, 256, 0);
+  bgGrad.addColorStop(0.0, 'rgba(255,255,255,0)');
+  bgGrad.addColorStop(0.12, 'rgba(255,255,255,0.45)');
+  bgGrad.addColorStop(0.5, 'rgba(255,255,255,0.22)');
+  bgGrad.addColorStop(0.88, 'rgba(255,255,255,0.45)');
+  bgGrad.addColorStop(1.0, 'rgba(255,255,255,0)');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Crisp glowing side rails
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.fillRect(14, 0, 12, 256);
+  ctx.fillRect(230, 0, 12, 256);
+
+  // Bright forward-pointing directional chevrons (pointing upward = +V = forward along route!)
+  ctx.strokeStyle = 'rgba(255,255,255,0.98)';
+  ctx.lineWidth = 18;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const cy of [92, 220]) {
+    ctx.beginPath();
+    ctx.moveTo(52, cy);
+    ctx.lineTo(128, cy - 62);
+    ctx.lineTo(204, cy);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 export interface OpenWorldSceneHandle {
   group: THREE.Group;
   network: HorizonWorldNetwork;
@@ -481,7 +524,7 @@ export interface OpenWorldSceneHandle {
   setSeason: (season: SeasonType) => void;
   setTimeOfDay: (tod: TimeOfDayType, weather: WeatherType) => void;
   setDragTreeLight: (state: DragTreeState) => void;
-  setGpsPath: (points: THREE.Vector3[]) => void;
+  setGpsPath: (points: THREE.Vector3[], colorHex?: string) => void;
   setRaceCheckpoints: (waypoints: Array<[number, number, number]>, activeIdx: number, colorHex?: string) => void;
   hideBonusBoard: (boardId: string) => void;
   applyShadowQuality: (shadowQuality: 'off' | '1024' | '2048' | '4096') => void;
@@ -751,7 +794,24 @@ export function buildOpenWorldScene(params: {
   const CHUNKS_PER_SIDE = 12;
   const TOTAL_SPAN = 6000;
   const CHUNK_SIZE = TOTAL_SPAN / CHUNKS_PER_SIDE; // 500m per chunk -> ~28 chunks visible = identical GPU cost!
-  const CHUNK_SEG = !quality.shadows ? 10 : quality.treeMult >= 0.85 ? 18 : quality.treeMult >= 0.6 ? 16 : 12;
+  const CHUNK_SEG = !quality.shadows ? 14 : quality.treeMult >= 0.85 ? 24 : quality.treeMult >= 0.6 ? 20 : 16;
+
+  // Bake unified global heightfield ONCE so visual terrain triangles & physics collision match to 0.000m (ZERO underground clipping!)
+  const TOTAL_CELLS = CHUNKS_PER_SIDE * CHUNK_SEG;
+  const STRIDE = TOTAL_CELLS + 1;
+  const cellStep = TOTAL_SPAN / TOTAL_CELLS;
+  const originX = -TOTAL_SPAN * 0.5;
+  const originZ = -TOTAL_SPAN * 0.5;
+  const bakedHeights = new Float32Array(STRIDE * STRIDE);
+  for (let iz = 0; iz <= TOTAL_CELLS; iz++) {
+    const wz = originZ + iz * cellStep;
+    const rowOff = iz * STRIDE;
+    for (let ix = 0; ix <= TOTAL_CELLS; ix++) {
+      const wx = originX + ix * cellStep;
+      bakedHeights[rowOff + ix] = network.getGroundHeight(wx, wz, 'autumn', true);
+    }
+  }
+  network.setTerrainHeightfield(originX, TOTAL_SPAN, TOTAL_CELLS, bakedHeights);
 
   const paintTerrainChunks = (season: SeasonType) => {
     const pal = SEASON_PALETTES[season];
@@ -795,10 +855,11 @@ export function buildOpenWorldScene(params: {
     }
   };
 
+  const localStride = CHUNK_SEG + 1;
   for (let gz = 0; gz < CHUNKS_PER_SIDE; gz++) {
     for (let gx = 0; gx < CHUNKS_PER_SIDE; gx++) {
-      const x0 = -TOTAL_SPAN * 0.5 + gx * CHUNK_SIZE;
-      const z0 = -TOTAL_SPAN * 0.5 + gz * CHUNK_SIZE;
+      const x0 = originX + gx * CHUNK_SIZE;
+      const z0 = originZ + gz * CHUNK_SIZE;
       const cx = x0 + CHUNK_SIZE * 0.5;
       const cz = z0 + CHUNK_SIZE * 0.5;
 
@@ -806,11 +867,17 @@ export function buildOpenWorldScene(params: {
       geo.rotateX(-Math.PI / 2);
       const posAttr = geo.attributes.position as THREE.BufferAttribute;
       const colors = new Float32Array(posAttr.count * 3);
-      for (let i = 0; i < posAttr.count; i++) {
-        const wx = posAttr.getX(i) + cx;
-        const wz = posAttr.getZ(i) + cz;
-        const wy = network.getGroundHeight(wx, wz, 'autumn', true);
-        posAttr.setXYZ(i, wx, wy, wz);
+      for (let ly = 0; ly < localStride; ly++) {
+        const globalIz = gz * CHUNK_SEG + ly;
+        const wz = originZ + globalIz * cellStep;
+        const gRow = globalIz * STRIDE;
+        const lRow = ly * localStride;
+        for (let lx = 0; lx < localStride; lx++) {
+          const globalIx = gx * CHUNK_SEG + lx;
+          const wx = originX + globalIx * cellStep;
+          const wy = bakedHeights[gRow + globalIx];
+          posAttr.setXYZ(lRow + lx, wx, wy, wz);
+        }
       }
       geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       geo.computeVertexNormals();
@@ -2544,30 +2611,67 @@ export function buildOpenWorldScene(params: {
   barnGlowsMesh.instanceMatrix.needsUpdate = true;
   group.add(barnBodiesMesh, barnRoofsMesh, barnGlowsMesh);
 
-  // ==================== 14. DYNAMIC 3D CYAN GPS ROUTE LINE & RACE FLARE GATES ====================
+  // ==================== 14. DYNAMIC 3D ANIMATED ROAD HIGHLIGHT RIBBON & CHECKPOINT CIRCLE + FLARE GATES ====================
   let gpsMesh: THREE.Mesh | null = null;
+  const gpsLineTex = createRacingLineTexture();
   const gpsMat = new THREE.MeshBasicMaterial({
-    color: '#00d4ff',
+    color: '#00e5ff',
+    map: gpsLineTex,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.92,
     side: THREE.DoubleSide,
-    depthWrite: false
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+    toneMapped: false
   });
 
-  const setGpsPath = (points: THREE.Vector3[]) => {
+  const setGpsPath = (points: THREE.Vector3[], colorHex = '#00e5ff') => {
     if (gpsMesh) {
       group.remove(gpsMesh);
       gpsMesh.geometry.dispose();
       gpsMesh = null;
     }
     if (points.length < 2) return;
+    gpsMat.color.set(colorHex);
+
+    // Resample long segments every <=14m and clamp smoothly to ground so the highlight NEVER cuts underground!
+    const sampled: Array<{ x: number; y: number; z: number; d: number }> = [];
+    let accumDist = 0;
+    const pushPoint = (x: number, rawY: number, z: number) => {
+      const gh = network.getGroundHeight(x, z, curSeason);
+      const y = Math.max(gh, rawY - 0.15) + 0.24;
+      if (sampled.length > 0) {
+        const last = sampled[sampled.length - 1];
+        const segD = Math.hypot(x - last.x, z - last.z);
+        if (segD < 0.8) return;
+        accumDist += segD;
+      }
+      sampled.push({ x, y, z, d: accumDist });
+    };
+
+    pushPoint(points[0].x, points[0].y, points[0].z);
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1];
+      const b = points[i];
+      const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+      const steps = Math.max(1, Math.min(28, Math.ceil(segLen / 14)));
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        pushPoint(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+      }
+    }
+    if (sampled.length < 2) return;
+
     const pos: number[] = [];
+    const uv: number[] = [];
     const idx: number[] = [];
-    const halfW = 1.65;
-    for (let i = 0; i < points.length; i++) {
-      const p = points[i];
-      const next = points[Math.min(points.length - 1, i + 1)];
-      const prev = points[Math.max(0, i - 1)];
+    const halfW = 2.15;
+    for (let i = 0; i < sampled.length; i++) {
+      const p = sampled[i];
+      const next = sampled[Math.min(sampled.length - 1, i + 1)];
+      const prev = sampled[Math.max(0, i - 1)];
       let dx = next.x - prev.x;
       let dz = next.z - prev.z;
       const len = Math.hypot(dx, dz) || 1;
@@ -2575,27 +2679,45 @@ export function buildOpenWorldScene(params: {
       dz /= len;
       const rx = -dz * halfW;
       const rz = dx * halfW;
-      pos.push(p.x - rx, p.y + 0.42, p.z - rz, p.x + rx, p.y + 0.42, p.z + rz);
-      if (i < points.length - 1) {
+      const vCoord = p.d / 14.0;
+      pos.push(p.x - rx, p.y, p.z - rz, p.x + rx, p.y, p.z + rz);
+      uv.push(0, vCoord, 1, vCoord);
+      if (i < sampled.length - 1) {
         const b = i * 2;
         idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
       }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     gpsMesh = new THREE.Mesh(geo, gpsMat);
+    gpsMesh.renderOrder = 2;
     group.add(gpsMesh);
   };
 
   const checkpointGroup = new THREE.Group();
+  let activeCheckpointRing: THREE.Mesh | null = null;
   group.add(checkpointGroup);
-  const setRaceCheckpoints = (waypoints: Array<[number, number, number]>, activeIdx: number, colorHex = '#00d4ff') => {
+
+  const disposeCheckpointGroup = () => {
+    activeCheckpointRing = null;
     while (checkpointGroup.children.length > 0) {
-      const c = checkpointGroup.children[0] as THREE.Mesh;
-      checkpointGroup.remove(c);
-      c.geometry?.dispose();
+      const child = checkpointGroup.children[0];
+      checkpointGroup.remove(child);
+      child.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry?.dispose();
+          const m = obj.material;
+          if (Array.isArray(m)) m.forEach((mat) => mat.dispose());
+          else m?.dispose();
+        }
+      });
     }
+  };
+
+  const setRaceCheckpoints = (waypoints: Array<[number, number, number]>, activeIdx: number, colorHex = '#00e5ff') => {
+    disposeCheckpointGroup();
     if (waypoints.length === 0 || activeIdx >= waypoints.length) return;
     const showEnd = Math.min(waypoints.length, activeIdx + 2);
     for (let i = activeIdx; i < showEnd; i++) {
@@ -2604,23 +2726,109 @@ export function buildOpenWorldScene(params: {
       const prev = waypoints[Math.max(0, i - 1)];
       const yaw = Math.atan2(next[0] - prev[0], next[2] - prev[2]);
       const isNext = i === activeIdx;
-      const gateCol = isNext ? colorHex : '#ffffff';
-      const flagMat = new THREE.MeshBasicMaterial({
+      const gateCol = isNext ? colorHex : '#e2e8f0';
+      const groundY = Math.max(wy, network.getGroundHeight(wx, wz, curSeason));
+
+      const gate = new THREE.Group();
+      gate.position.set(wx, groundY, wz);
+      gate.rotation.y = yaw;
+
+      // 1. UNMISTAKABLE GLOWING 3D CHECKPOINT GROUND CIRCLE (Target Ring + Soft Inner Disc)
+      const ringGeo = new THREE.RingGeometry(isNext ? 8.6 : 7.8, isNext ? 11.4 : 9.4, 36);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
         color: gateCol,
         transparent: true,
-        opacity: isNext ? 0.9 : 0.42
+        opacity: isNext ? 0.94 : 0.36,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -5,
+        polygonOffsetUnits: -5,
+        toneMapped: false
       });
-      const gate = new THREE.Group();
-      gate.position.set(wx, wy, wz);
-      gate.rotation.y = yaw;
-      for (const sx of [-9.5, 9.5]) {
-        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.55, 11, 8), flagMat);
-        pillar.position.set(sx, 5.5, 0);
-        gate.add(pillar);
+      const groundRing = new THREE.Mesh(ringGeo, ringMat);
+      groundRing.position.y = 0.28;
+      groundRing.renderOrder = 3;
+      gate.add(groundRing);
+
+      if (isNext) {
+        activeCheckpointRing = groundRing;
+        const innerDiscGeo = new THREE.CircleGeometry(8.5, 36);
+        innerDiscGeo.rotateX(-Math.PI / 2);
+        const innerDisc = new THREE.Mesh(
+          innerDiscGeo,
+          new THREE.MeshBasicMaterial({
+            color: gateCol,
+            transparent: true,
+            opacity: 0.16,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+            toneMapped: false
+          })
+        );
+        innerDisc.position.y = 0.23;
+        gate.add(innerDisc);
       }
-      const arch = new THREE.Mesh(new THREE.BoxGeometry(19.5, 0.9, 0.5), flagMat);
-      arch.position.set(0, 10.6, 0);
-      gate.add(arch);
+
+      // 2. TWIN GLOWING FLARE PILLARS + OVERHEAD SEMICIRCULAR ARCH RING
+      const pillarMat = new THREE.MeshBasicMaterial({
+        color: gateCol,
+        transparent: true,
+        opacity: isNext ? 0.92 : 0.34,
+        toneMapped: false
+      });
+      const pillarH = isNext ? 22 : 11;
+      for (const sx of [-9.8, 9.8]) {
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.72, pillarH, 10), pillarMat);
+        pillar.position.set(sx, pillarH * 0.5, 0);
+        gate.add(pillar);
+
+        if (isNext) {
+          // Tall glowing flare smoke/light beacon visible over hills from 600m+ away!
+          const plume = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.18, 1.15, 58, 10, 1, true),
+            new THREE.MeshBasicMaterial({
+              color: gateCol,
+              transparent: true,
+              opacity: 0.28,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+              toneMapped: false
+            })
+          );
+          plume.position.set(sx, 29, 0);
+          gate.add(plume);
+        }
+      }
+
+      if (isNext) {
+        // Semicircular glowing Forza overhead arch bridging the two flare pillars
+        const archTorus = new THREE.Mesh(
+          new THREE.TorusGeometry(9.8, 0.44, 8, 28, Math.PI),
+          pillarMat
+        );
+        archTorus.position.set(0, 11.5, 0);
+        gate.add(archTorus);
+
+        // Glowing floating target halo right in the center of the gate!
+        const centerHalo = new THREE.Mesh(
+          new THREE.TorusGeometry(3.4, 0.26, 8, 24),
+          new THREE.MeshBasicMaterial({
+            color: '#ffffff',
+            transparent: true,
+            opacity: 0.88,
+            toneMapped: false
+          })
+        );
+        centerHalo.position.set(0, 7.6, 0);
+        gate.add(centerHalo);
+      } else {
+        const previewBar = new THREE.Mesh(new THREE.BoxGeometry(19.8, 0.8, 0.5), pillarMat);
+        previewBar.position.set(0, 10.6, 0);
+        gate.add(previewBar);
+      }
+
       checkpointGroup.add(gate);
     }
   };
@@ -2797,6 +3005,15 @@ export function buildOpenWorldScene(params: {
       // Rotate Ferris Wheel smoothly
       ferrisWheel.rotation.z = animClock * 0.14;
 
+      // Scroll 3D Road Highlight chevrons smoothly forward along the route & pulse next-checkpoint circle!
+      if (gpsMesh) {
+        gpsLineTex.offset.y = -(animClock * 1.45) % 1.0;
+      }
+      if (activeCheckpointRing) {
+        const pulse = 1.0 + Math.sin(animClock * 5.2) * 0.055;
+        activeCheckpointRing.scale.set(pulse, pulse, 1);
+      }
+
       // Throttled portal animation + 45m proximity beam fade
       portalUpdateTick++;
       if ((portalUpdateTick & 1) === 0) {
@@ -2892,7 +3109,9 @@ export function buildOpenWorldScene(params: {
       fernGeo?.dispose();
       containerGeo.dispose();
       containerMat.dispose();
+      disposeCheckpointGroup();
       if (gpsMesh) gpsMesh.geometry.dispose();
+      gpsLineTex.dispose();
       gpsMat.dispose();
     }
   };

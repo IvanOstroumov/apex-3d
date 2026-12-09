@@ -296,6 +296,12 @@ async function boot() {
     if (horizonUI.isVisible()) horizonUI.renderActiveTab();
   });
 
+  const blurFocusedControl = () => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  };
+
   const photoMode = new HorizonPhotoMode(renderer, {
     onTimeOfDayChange: (tod) => {
       settings.timeOfDay = tod;
@@ -308,23 +314,42 @@ async function boot() {
       renderFrame(0.016);
     },
     onExit: () => {
-      renderer.toneMappingExposure = 1.12;
+      input.clearKeys();
+      blurFocusedControl();
+      renderer.toneMappingExposure = (settings.exposure ?? 106) / 100;
       camera.fov = 62;
       camera.updateProjectionMatrix();
       if (appState !== 'menu') hud.show(appState === 'open_world', settings.hudPreset || 'horizon');
     }
   });
 
+  const snapCameraBehindPlayer = () => {
+    if (!playerCar) return;
+    camPosSmooth.set(
+      playerCar.pos.x - Math.sin(playerCar.yaw) * 7.6,
+      playerCar.pos.y + 2.6,
+      playerCar.pos.z - Math.cos(playerCar.yaw) * 7.6
+    );
+    camLookSmooth.set(
+      playerCar.pos.x + Math.sin(playerCar.yaw) * 14,
+      playerCar.pos.y + 1.0,
+      playerCar.pos.z + Math.cos(playerCar.yaw) * 14
+    );
+    if (playerVisual) {
+      updateCarVisuals(playerVisual, playerCar, 0.016, performance.now(), CAM_MODES[activeCamIdx] === 'cockpit', 1.0);
+    }
+  };
+
   const mapProjVec = new THREE.Vector3();
   const worldMapUI = new HorizonWorldMapUI(worldNetwork, career, {
     onSetGps: (x, z, label) => {
       if (!playerCar) return;
       gpsRoute = worldNetwork.computeGpsRoute(playerCar.pos.x, playerCar.pos.z, x, z);
-      openWorldScene?.setGpsPath(gpsRoute);
+      openWorldScene?.setGpsPath(gpsRoute, '#00e5ff');
       hud.showToast({
         title: `GPS IMPOSTATO: ${label}`,
         subtitle: 'PERCORSO CALCOLATO',
-        detail: 'Segui la linea ciano 3D sull’asfalto o sulla minimappa!',
+        detail: 'Segui la strada illuminata 3D o la minimappa!',
         accentColor: '#00d4ff',
         sound: 'tick'
       }, 3.0);
@@ -338,6 +363,7 @@ async function boot() {
       }
       const gy = worldNetwork.getGroundHeight(x, z, settings.season || 'autumn');
       resetCarInOpenWorld(playerCar, new THREE.Vector3(x, gy, z), 0);
+      snapCameraBehindPlayer();
       gpsRoute = [];
       openWorldScene?.setGpsPath([]);
       sound.playFanfare(false);
@@ -356,7 +382,10 @@ async function boot() {
         settings.timeOfDay = 'night';
         openWorldScene?.setTimeOfDay('night', settings.weather);
       }
+      input.clearKeys();
+      blurFocusedControl();
       const toast = owEvents.startPortalEvent(ev, playerCar, () => returnToMenu());
+      snapCameraBehindPlayer();
       if (toast) hud.showToast(toast, 3.8);
     },
     onBuyOrSelectHouse: (house) => {
@@ -383,6 +412,8 @@ async function boot() {
       return res;
     },
     onClose: () => {
+      input.clearKeys();
+      blurFocusedControl();
       aerialMapState.active = false;
       camera.fov = 62;
       camera.updateProjectionMatrix();
@@ -461,6 +492,8 @@ async function boot() {
     fh6Assets.getOrBuildTrackProbe(renderer, 'monza', settings.weather === 'rain' ? 'rain' : 'dry', [160, 180, 110]) ?? undefined;
 
   const returnToMenu = () => {
+    input.clearKeys();
+    blurFocusedControl();
     if (photoMode.active) photoMode.exit();
     if (worldMapUI.isOpen()) worldMapUI.close();
     document.getElementById('fh4-ingame-settings-modal')?.classList.add('hidden');
@@ -474,6 +507,8 @@ async function boot() {
   };
 
   const launchOpenWorld = (opts: { online: boolean; eventId?: string; roomCode?: string }) => {
+    input.clearKeys();
+    blurFocusedControl();
     sound.init();
     sound.setMuted(settings.audioEnabled === false);
     sound.setMasterVolume(settings.masterVolume);
@@ -537,6 +572,7 @@ async function boot() {
     trafficMgr = new OpenWorldTrafficManager(scene, worldNetwork, settings.trafficDensity || 'normal');
     smashMgr = new SmashablesManager(scene, worldNetwork, settings.worldDetailDensity || 'high');
     owEvents = new OpenWorldEventController(worldNetwork, openWorldScene, career);
+    owEvents.onCountdownBeep = (isGo) => sound.playStartBeep(isGo);
     vfx = new VFXManager(scene, settings.weather, season, !isSoftwareRenderer && settings.quality !== 'low');
     skillChain.configureForCar(career, team.id);
 
@@ -585,17 +621,7 @@ async function boot() {
         }
         const toast = owEvents.startPortalEvent(targetEv, playerCar, () => returnToMenu());
         if (toast) hud.showToast(toast, 4.0);
-        camPosSmooth.set(
-          playerCar.pos.x - Math.sin(playerCar.yaw) * 7.5,
-          playerCar.pos.y + 2.6,
-          playerCar.pos.z - Math.cos(playerCar.yaw) * 7.5
-        );
-        camLookSmooth.set(
-          playerCar.pos.x + Math.sin(playerCar.yaw) * 14,
-          playerCar.pos.y + 1.0,
-          playerCar.pos.z + Math.cos(playerCar.yaw) * 14
-        );
-        updateCarVisuals(playerVisual, playerCar, 0.016, performance.now(), CAM_MODES[activeCamIdx] === 'cockpit');
+        snapCameraBehindPlayer();
       }
     } else {
       hud.showToast({
@@ -609,6 +635,8 @@ async function boot() {
   };
 
   const launchClassicCircuit = (trackId: string, mode: GameMode) => {
+    input.clearKeys();
+    blurFocusedControl();
     sound.init();
     sound.setMuted(!settings.audioEnabled);
     sound.setMasterVolume(settings.masterVolume);
@@ -731,6 +759,36 @@ async function boot() {
     }
   };
 
+  const triggerNearbyInteraction = () => {
+    if (appState !== 'open_world' || !playerCar || !owEvents || paused) return;
+    if (owEvents.nearbyHouse) {
+      input.clearKeys();
+      blurFocusedControl();
+      const toast = owEvents.interactNearbyHouse(() => returnToMenu());
+      if (toast) {
+        hud.showToast(toast, 4.2);
+        if (toast.sound === 'barn' || toast.sound === 'fanfare') sound.playFanfare(true);
+      }
+      return;
+    }
+    if (owEvents.nearbyPortal) {
+      const ev = owEvents.nearbyPortal;
+      input.clearKeys();
+      blurFocusedControl();
+      if (ev.type === 'street_scene') {
+        settings.timeOfDay = 'night';
+        openWorldScene?.setTimeOfDay('night', settings.weather);
+      }
+      if ((ev.type === 'drag_quarter' || ev.type === 'drag_half') && mp.isConnected) {
+        mp.broadcastDragSync(ev.type);
+      }
+      const toast = owEvents.startPortalEvent(ev, playerCar, () => returnToMenu());
+      snapCameraBehindPlayer();
+      if (toast) hud.showToast(toast, 3.8);
+    }
+  };
+  hud.onStartNearbyPortal = triggerNearbyInteraction;
+
   // Unified Input Manager
   const input = new InputManager({
     onCameraCycle: () => {
@@ -745,7 +803,7 @@ async function boot() {
       const inGameSet = document.getElementById('fh4-ingame-settings-modal');
       if (inGameSet && !inGameSet.classList.contains('hidden')) {
         inGameSet.classList.add('hidden');
-        hud.setPaused(true);
+        hud.setPaused(true, Boolean(owEvents?.isBusy()));
         return;
       }
       if (photoMode.active) {
@@ -757,18 +815,22 @@ async function boot() {
         return;
       }
       if (appState === 'menu') return;
+      input.clearKeys();
+      blurFocusedControl();
       paused = !paused;
-      hud.setPaused(paused);
+      hud.setPaused(paused, Boolean(owEvents?.isBusy()));
     },
     onReset: () => {
       if (appState === 'open_world' && playerCar) {
         const nr = worldNetwork.findNearestRoad(playerCar.pos.x, playerCar.pos.z);
         if (nr.seg) {
+          const gy = worldNetwork.getGroundHeight(nr.seg.x0, nr.seg.z0, settings.season || 'autumn');
           resetCarInOpenWorld(
             playerCar,
-            new THREE.Vector3(nr.seg.x0, nr.seg.y0 + 0.2, nr.seg.z0),
+            new THREE.Vector3(nr.seg.x0, gy, nr.seg.z0),
             Math.atan2(nr.seg.dirX, nr.seg.dirZ)
           );
+          snapCameraBehindPlayer();
         }
       } else if (appState === 'circuit' && playerCar && activeTrack) {
         resetCarOnTrack(playerCar, activeTrack);
@@ -785,13 +847,16 @@ async function boot() {
       if (worldMapUI.isOpen()) {
         worldMapUI.close();
       } else {
+        input.clearKeys();
+        blurFocusedControl();
         paused = true;
+        const activeRoute = owEvents && owEvents.activeRaceRoute.length > 1 ? owEvents.activeRaceRoute : gpsRoute;
         worldMapUI.open({
           playerX: playerCar.pos.x,
           playerZ: playerCar.pos.z,
           playerYaw: playerCar.yaw,
           season: settings.season || 'autumn',
-          gpsRoute,
+          gpsRoute: activeRoute,
           onlinePlayers: onlineMapPlayers
         });
       }
@@ -801,6 +866,8 @@ async function boot() {
       if (photoMode.active) {
         photoMode.exit();
       } else {
+        input.clearKeys();
+        blurFocusedControl();
         hud.hide();
         photoMode.enter(camera, playerCar.pos, playerCar.yaw, settings.timeOfDay || 'day');
       }
@@ -822,31 +889,10 @@ async function boot() {
       hud.showQuickChat(sender, msg);
       if (mp.isConnected) mp.sendChatMessage(msg);
     },
-    onInteract: () => {
-      if (appState !== 'open_world' || !playerCar || !owEvents || paused) return;
-      if (owEvents.nearbyHouse) {
-        const toast = owEvents.interactNearbyHouse(() => returnToMenu());
-        if (toast) {
-          hud.showToast(toast, 4.2);
-          if (toast.sound === 'barn' || toast.sound === 'fanfare') sound.playFanfare(true);
-        }
-        return;
-      }
-      if (owEvents.nearbyPortal) {
-        const ev = owEvents.nearbyPortal;
-        if (ev.type === 'street_scene') {
-          settings.timeOfDay = 'night';
-          openWorldScene?.setTimeOfDay('night', settings.weather);
-        }
-        if ((ev.type === 'drag_quarter' || ev.type === 'drag_half') && mp.isConnected) {
-          mp.broadcastDragSync(ev.type);
-        }
-        const toast = owEvents.startPortalEvent(ev, playerCar, () => returnToMenu());
-        if (toast) hud.showToast(toast, 3.8);
-      }
-    },
+    onInteract: triggerNearbyInteraction,
     onHeadToHead: () => {
       if (appState !== 'open_world' || !playerCar || !owEvents || paused || !nearbyRival) return;
+      input.clearKeys();
       const toast = owEvents.startHeadToHead(playerCar, nearbyRival.name, nearbyRival.speedKmh);
       if (nearbyRival.isHuman && mp.isConnected) {
         mp.sendHeadToHeadInvite(nearbyRival.id, 0, -420, 'invite');
@@ -928,30 +974,49 @@ async function boot() {
   };
 
   document.getElementById('fh4-pause-resume')?.addEventListener('click', () => {
+    input.clearKeys();
+    blurFocusedControl();
     paused = false;
     hud.setPaused(false);
+  });
+  document.getElementById('fh4-pause-cancel-event')?.addEventListener('click', () => {
+    input.clearKeys();
+    blurFocusedControl();
+    owEvents?.cancelActiveEvent();
+    paused = false;
+    hud.setPaused(false);
+    hud.showToast({
+      title: 'EVENTO ANNULLATO',
+      subtitle: 'FREE ROAM ATTIVO',
+      detail: 'Puoi riavviare qualsiasi evento dai portali o dalla Mappa [M]!',
+      accentColor: '#00d4ff',
+      sound: 'tick'
+    }, 3.0);
   });
   document.getElementById('fh4-pause-settings')?.addEventListener('click', () => {
     openInGameSettings();
   });
   document.getElementById('fh4-ingame-settings-close')?.addEventListener('click', () => {
     document.getElementById('fh4-ingame-settings-modal')?.classList.add('hidden');
-    hud.setPaused(true);
+    hud.setPaused(true, Boolean(owEvents?.isBusy()));
   });
   document.getElementById('fh4-pause-map')?.addEventListener('click', () => {
     hud.setPaused(false);
     if (appState === 'open_world' && playerCar) {
+      const activeRoute = owEvents && owEvents.activeRaceRoute.length > 1 ? owEvents.activeRaceRoute : gpsRoute;
       worldMapUI.open({
         playerX: playerCar.pos.x,
         playerZ: playerCar.pos.z,
         playerYaw: playerCar.yaw,
         season: settings.season || 'autumn',
-        gpsRoute,
+        gpsRoute: activeRoute,
         onlinePlayers: onlineMapPlayers
       });
     }
   });
   document.getElementById('fh4-pause-photo')?.addEventListener('click', () => {
+    input.clearKeys();
+    blurFocusedControl();
     paused = false;
     hud.setPaused(false);
     if (playerCar) {
@@ -968,6 +1033,8 @@ async function boot() {
     vfx?.setSeason(next);
     mp.broadcastConvoyWorldSync(next, settings.timeOfDay || 'day', settings.weather);
     saveSettings(settings);
+    input.clearKeys();
+    blurFocusedControl();
     paused = false;
     hud.setPaused(false);
     hud.showToast({ title: `STAGIONE CAMBIATA: ${next.toUpperCase()}`, subtitle: 'HORIZON VALLEY', detail: next === 'winter' ? 'Il Lago Smeraldo ora è ghiacciato e guidabile!' : 'Atmosfera e vegetazione aggiornate in tempo reale!', accentColor: '#00d4ff', sound: 'fanfare' }, 3.5);
@@ -1403,8 +1470,21 @@ async function boot() {
       if (!playerCar || !trafficMgr) return false;
       return trafficMgr.triggerPolicePursuit(playerCar, 1, settings.season || 'autumn');
     },
+    teleportNearPortal: (eventId: string) => {
+      if (!playerCar || !owEvents) return null;
+      const ev = worldNetwork.events.find((e) => e.id === eventId);
+      if (!ev) return null;
+      const y = worldNetwork.getGroundHeight(ev.x, ev.z, settings.season || 'autumn');
+      resetCarInOpenWorld(playerCar, new THREE.Vector3(ev.x - Math.sin(ev.yaw) * 4, y, ev.z - Math.cos(ev.yaw) * 4), ev.yaw);
+      owEvents.update(0.016, playerCar, 1.0);
+      snapCameraBehindPlayer();
+      openWorldScene?.update(0.016, playerCar.pos);
+      return { id: ev.id, name: ev.name, nearbyPortalId: owEvents.nearbyPortal?.id || null };
+    },
+    getVisualTerrainHeight: (x: number, z: number) => worldNetwork.sampleVisualTerrainHeight(x, z),
     getV30State: () => ({
       pos: playerCar ? { x: Number(playerCar.pos.x.toFixed(1)), y: Number(playerCar.pos.y.toFixed(1)), z: Number(playerCar.pos.z.toFixed(1)) } : null,
+      yaw: playerCar ? Number(playerCar.yaw.toFixed(4)) : 0,
       inTunnel: Boolean(playerCar?.inTunnel),
       surfaceType: playerCar?.surfaceType || null,
       drawCalls: renderer.info.render.calls,
@@ -1414,6 +1494,9 @@ async function boot() {
       fastTravelCost: career.getFastTravelCost(),
       policeHeat: trafficMgr?.getPoliceHeat() || 0,
       activeEvent: owEvents?.activeHud?.title || null,
+      controlsLocked: Boolean(owEvents?.controlsLocked),
+      countdownText: owEvents?.activeHud?.countdownText || null,
+      nearbyPortalId: owEvents?.nearbyPortal?.id || null,
       eventsCount: worldNetwork.events.length,
       boardsCount: worldNetwork.bonusBoards.length,
       barnsCount: worldNetwork.barnFinds.length,
@@ -1434,6 +1517,7 @@ async function boot() {
       for (let i = 0; i < steps; i++) {
         input.applyToPlayer(playerCar, step, settings);
         stepOpenWorldCarPhysics(playerCar, queryFn, settings, step, owEvents.controlsLocked);
+        owEvents.update(step, playerCar, 1.0);
         if (smashMgr) {
           const hit = smashMgr.update(step, playerCar);
           if (hit) {
@@ -1446,15 +1530,24 @@ async function boot() {
         updateCarVisuals(playerVisual, playerCar, step, performance.now(), false, 1.0);
         updateDrivingCamera(playerCar, 0.25, 1.0);
       }
+      const visH = worldNetwork.sampleVisualTerrainHeight(playerCar.pos.x, playerCar.pos.z);
       return {
         signedSpeedKmh: Math.round(playerCar.speed * 3.6),
         absSpeedKmh: Math.round(Math.abs(playerCar.speed) * 3.6),
         gear: playerCar.gear,
+        yaw: Number(playerCar.yaw.toFixed(4)),
+        steerInput: Number(playerCar.steerInput.toFixed(3)),
+        throttleInput: Number(playerCar.throttleInput.toFixed(3)),
+        clutchInput: Number((playerCar.clutchInput ?? 0).toFixed(3)),
+        controlsLocked: owEvents.controlsLocked,
+        countdownText: owEvents.activeHud?.countdownText || null,
+        activeRaceRouteLen: owEvents.activeRaceRoute.length,
         inTunnel: Boolean(playerCar.inTunnel),
         smashedProps: career.profile.stats.smashedPropsTotal || 0,
-        x: Number(playerCar.pos.x.toFixed(1)),
-        y: Number(playerCar.pos.y.toFixed(1)),
-        z: Number(playerCar.pos.z.toFixed(1))
+        x: Number(playerCar.pos.x.toFixed(2)),
+        y: Number(playerCar.pos.y.toFixed(3)),
+        z: Number(playerCar.pos.z.toFixed(2)),
+        visualTerrainH: visH !== null ? Number(visH.toFixed(3)) : null
       };
     },
     driftTest: (on: boolean) => {
@@ -1787,16 +1880,20 @@ async function boot() {
           nearbyPortal: owEvents.nearbyPortal,
           nearbyHouse: owEvents.nearbyHouse,
           nearbyHouseOwned: owEvents.nearbyHouse ? career.isHouseOwned(owEvents.nearbyHouse.id) : false,
+          prStuntRecords: career.profile.prStuntRecords,
           policeState: trafEv.policeState,
           nearbyRivalName: nearbyRival?.name || null,
           dt
         });
+        const liveMinimapRoute = owEvents.activeRaceRoute.length > 1 ? owEvents.activeRaceRoute : gpsRoute;
         hud.updateOpenWorldMinimap({
           player: playerCar,
           network: worldNetwork,
           season,
-          gpsRoute,
-          onlinePlayers: onlineMapPlayers
+          gpsRoute: liveMinimapRoute,
+          onlinePlayers: onlineMapPlayers,
+          nextCheckpoint: owEvents.getNextCheckpointXZ(),
+          routeColor: owEvents.activeRaceRoute.length > 1 ? owEvents.getActiveAccentColor() : '#00e5ff'
         });
       }
     }

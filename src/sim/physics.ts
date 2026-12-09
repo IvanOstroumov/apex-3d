@@ -611,7 +611,9 @@ export function stepCarPhysics(
   const vscMaxSpeed = vscActive ? 54 : 122 * gearMult;
   const activeGear = Math.max(1, Math.min(8, car.gear));
   const gearMaxSpeed = car.gear === -1 ? 18 : GEAR_MAX_SPEEDS[activeGear] * gearMult;
-  const clutchEngage = 1 - THREE.MathUtils.clamp((car.clutchInput ?? 0) * 0.95, 0, 0.95);
+  const isManualGp = Boolean((settings.manualGearbox || settings.shifterMode === 'h_pattern') && car.isPlayer);
+  if (!isManualGp) car.clutchInput = 0;
+  const clutchEngage = isManualGp ? (1 - THREE.MathUtils.clamp((car.clutchInput ?? 0) * 0.95, 0, 0.95)) : 1.0;
 
   if (car.throttleInput > 0.01 && vFwd >= -0.5 && car.shiftCutTimer <= 0 && vFwd < vscMaxSpeed && car.gear !== 0) {
     const ersKW = car.ersActive ? p.ersPowerKW * effPowerMult : 0;
@@ -1419,6 +1421,19 @@ export function stepOpenWorldCarPhysics(
       }
     : baseP;
 
+  // Failsafe guard: never allow NaN kinematics to freeze a vehicle!
+  if (!Number.isFinite(car.pos.x) || !Number.isFinite(car.pos.z) || !Number.isFinite(car.vel.x) || !Number.isFinite(car.yaw)) {
+    car.pos.set(0, 2.5, -32);
+    car.prevPos.copy(car.pos);
+    car.vel.set(0, 0, 0);
+    car.speed = 0;
+    car.lateralSpeed = 0;
+    car.yaw = 0;
+    car.prevYaw = 0;
+    car.yawRate = 0;
+    car.airborne = false;
+  }
+
   const surf = queryWorld(car.pos.x, car.pos.z, car.pos.y);
   car.inTunnel = surf.inTunnel;
   car.surfaceType = surf.surfaceType;
@@ -1487,7 +1502,9 @@ export function stepOpenWorldCarPhysics(
   const gearMult = p.gearSpeedMult ?? 1.0;
   const activeGear = Math.max(1, Math.min(8, car.gear));
   const gearMaxSpeed = car.gear === -1 ? 22 : GEAR_MAX_SPEEDS[activeGear] * gearMult;
-  const clutchEngage = 1 - THREE.MathUtils.clamp((car.clutchInput ?? 0) * 0.95, 0, 0.95);
+  const isManualBox = Boolean((settings.manualGearbox || settings.shifterMode === 'h_pattern') && car.isPlayer);
+  if (!isManualBox) car.clutchInput = 0;
+  const clutchEngage = isManualBox ? (1 - THREE.MathUtils.clamp((car.clutchInput ?? 0) * 0.95, 0, 0.95)) : 1.0;
 
   let fxEngine = 0;
   let fxBrakeFront = 0;
