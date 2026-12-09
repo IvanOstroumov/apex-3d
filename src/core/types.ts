@@ -6,7 +6,7 @@ export type SeasonType = 'spring' | 'summer' | 'autumn' | 'winter';
 export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra';
 export type PIClass = 'D' | 'C' | 'B' | 'A' | 'S1' | 'S2' | 'X';
 export type RarityTier = 'common' | 'rare' | 'epic' | 'legendary' | 'forza_edition';
-export type SurfaceType = 'asphalt' | 'wet' | 'dirt' | 'grass' | 'snow' | 'ice';
+export type SurfaceType = 'asphalt' | 'wet' | 'dirt' | 'grass' | 'snow' | 'ice' | 'sand';
 export type UnlockSource = 'starter' | 'autoshow' | 'wheelspin' | 'barn_find';
 export type GameMode =
   | 'open_world'
@@ -361,6 +361,9 @@ export interface GameSettings {
   vegetationDensity?: 'low' | 'medium' | 'high' | 'extreme';
   reflectionQuality?: 'off' | 'low' | 'high' | 'ultra';
   anisotropy?: 1 | 4 | 8 | 16;
+  // v3.0 Horizon Valley Expanded Settings
+  policePursuitEnabled?: boolean;
+  worldDetailDensity?: 'standard' | 'high' | 'ultra';
 }
 
 export interface TelemetryTracePoint {
@@ -670,6 +673,9 @@ export interface CareerProfileV2 {
   unlockedTitles: string[];
   equippedTitle: string;
   sandboxUnlockAll: boolean;
+  // v3.0 Player Houses & Open World Expansion
+  ownedHouseIds?: string[];
+  activeHouseId?: string;
   stats: DriverProfileStats & {
     totalKmDriven: number;
     highestSpeedKmh: number;
@@ -678,6 +684,9 @@ export interface CareerProfileV2 {
     totalDriftScore: number;
     dragWins: number;
     wheelspinsUsed: number;
+    smashedPropsTotal?: number;
+    policeEscapes?: number;
+    goliathCompleted?: number;
   };
 }
 

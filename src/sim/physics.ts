@@ -62,6 +62,7 @@ export const SURFACE_GRIP_MAP: Record<SurfaceType, number> = {
   asphalt: 1.0,
   wet: 0.85,
   dirt: 0.78,
+  sand: 0.74,
   grass: 0.72,
   snow: 0.68,
   ice: 0.48
@@ -1478,7 +1479,7 @@ export function stepOpenWorldCarPhysics(
     car.team.vehicleModelId === 'ford_raptor' ||
     car.team.vehicleModelId === 'subaru_wrx' ||
     p.drivetrain === 'AWD';
-  if (isOffroadBuild && (surf.surfaceType === 'dirt' || surf.surfaceType === 'grass' || surf.surfaceType === 'snow')) {
+  if (isOffroadBuild && (surf.surfaceType === 'dirt' || surf.surfaceType === 'sand' || surf.surfaceType === 'grass' || surf.surfaceType === 'snow')) {
     surfGrip = Math.min(0.96, surfGrip + 0.16);
   }
   const mu = p.mechGrip * surfGrip * 1.12;
@@ -1529,7 +1530,7 @@ export function stepOpenWorldCarPhysics(
   }
 
   // Rolling & off-road resistance
-  const offRoadDrag = surf.surfaceType === 'dirt' ? 120 : surf.surfaceType === 'grass' ? 185 : surf.surfaceType === 'snow' ? 210 : 32;
+  const offRoadDrag = surf.surfaceType === 'dirt' ? 120 : surf.surfaceType === 'sand' ? 145 : surf.surfaceType === 'grass' ? 185 : surf.surfaceType === 'snow' ? 210 : 32;
   const rollingRes = isAir
     ? 0
     : vFwd * (24 + offRoadDrag * (isOffroadBuild ? 0.32 : 0.65)) + Math.sign(vFwd) * (180 + offRoadDrag * 1.4);

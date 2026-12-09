@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import type { CarState } from '../core/types';
-import { HorizonWorldNetwork, type WorldEventDef } from './roadNetwork';
+import { HorizonWorldNetwork, type WorldEventDef, type WorldHouseDef } from './roadNetwork';
 import type { DragTreeState, OpenWorldSceneHandle } from './openWorldBuilder';
 import { CareerManager } from '../core/progression';
 import { TEAMS } from '../core/config';
@@ -45,17 +45,19 @@ export interface WorldToastEvent {
   accentColor: string;
   sound: 'fanfare' | 'wheelspin' | 'tick' | 'barn' | 'board';
   shatterPos?: THREE.Vector3;
+  speedTrapKmh?: number;
 }
 
 export class OpenWorldEventController {
   public nearbyPortal: WorldEventDef | null = null;
+  public nearbyHouse: WorldHouseDef | null = null;
   public activeHud: ActiveEventHUDState | null = null;
   public controlsLocked = false;
 
   // Cooldown per Speed Trap / Danger Sign so you don't re-trigger 10 times in 1 second
   private stuntCooldowns = new Map<string, number>();
 
-  // Active zone / race / drag state
+  // Active zone / race / drag / Forzathon Live state
   private activeEvent: WorldEventDef | null = null;
   private activeKind: ActiveEventHUDState['kind'] | null = null;
   private timerSec = 0;
@@ -67,6 +69,11 @@ export class OpenWorldEventController {
   private h2hTargetName = '';
   private h2hRivalRemainingM = 0;
   private h2hRivalSpeedMS = 48;
+
+  // Forzathon Live 3-Round state
+  private flRound: 1 | 2 | 3 = 1;
+  private flRoundProgress = 0;
+  private flTimeLeftSec = 240;
 
   // Drag Racing state
   private dragPhase: 'idle' | 'staging' | 'amber1' | 'amber2' | 'amber3' | 'running' = 'idle';
@@ -102,6 +109,34 @@ export class OpenWorldEventController {
   }
 
   /**
+   * Buy or activate a nearby Player House right from its driveway in Open World!
+   */
+  public interactNearbyHouse(onOpenHub?: () => void): WorldToastEvent | null {
+    const house = this.nearbyHouse;
+    if (!house) return null;
+    if (this.career.isHouseOwned(house.id)) {
+      this.career.setActiveHouse(house.id);
+      onOpenHub?.();
+      return {
+        title: `${house.name.toUpperCase()} — RESIDENZA ATTIVA`,
+        subtitle: `PERK: ${house.perkTitle}`,
+        detail: 'Impostata come base di partenza in Horizon Valley!',
+        accentColor: '#ffb703',
+        sound: 'fanfare'
+      };
+    }
+    const res = this.career.buyHouse(house.id);
+    return {
+      title: res.ok ? `NUOVA CASA ACQUISTATA!` : `CREDITI INSUFFICIENTI`,
+      subtitle: house.name.toUpperCase(),
+      detail: res.msg,
+      stars: res.ok ? 3 : undefined,
+      accentColor: res.ok ? '#ffb703' : '#ef4444',
+      sound: res.ok ? 'barn' : 'tick'
+    };
+  }
+
+  /**
    * Starts any Portal Event (Drag Strip, Hillclimb, Road Sprint, Street Scene, Dirt Rally, Drift Zone)
    * seamlessly inside Horizon Valley with zero reload!
    */
@@ -121,6 +156,20 @@ export class OpenWorldEventController {
     this.accumScore = 0;
     this.speedSampleSum = 0;
     this.speedSampleCount = 0;
+
+    if (ev.type === 'forzathon_live') {
+      this.activeKind = 'forzathon_live';
+      this.flRound = 1;
+      this.flRoundProgress = 0;
+      this.flTimeLeftSec = 240;
+      return {
+        title: 'FORZATHON LIVE AVVIATO!',
+        subtitle: 'ROUND 1/3 · SPRINT VELOCITÀ (1.200m OLTRE 180 KM/H)',
+        detail: 'Completa i 3 Round entro 4 minuti per +150 FP e 1 Super Wheelspin!',
+        accentColor: '#ff1464',
+        sound: 'fanfare'
+      };
+    }
 
     if (ev.type === 'drag_quarter' || ev.type === 'drag_half') {
       this.activeKind = 'drag';
@@ -338,7 +387,16 @@ export class OpenWorldEventController {
       }
     }
 
-    // 3. Check Automatic Drive-Through Speed Traps & Danger Sign Arming!
+    // 3. Check Nearby Player Houses & Automatic Drive-Through Speed Traps / Danger Signs!
+    this.nearbyHouse = null;
+    for (const h of this.network.houses) {
+      const dh = Math.hypot(player.pos.x - h.x, player.pos.z - h.z);
+      if (dh < 26) {
+        this.nearbyHouse = h;
+        break;
+      }
+    }
+
     this.nearbyPortal = null;
     let bestPortalDist = 28;
     const speedKmh = Math.abs(player.speed) * 3.6;
@@ -367,7 +425,8 @@ export class OpenWorldEventController {
           detail: `+${cr.toLocaleString()} CR · +${xp.toLocaleString()} XP · Target 3★: ${ev.starTargets[2]} km/h`,
           stars,
           accentColor: '#00d4ff',
-          sound: 'fanfare'
+          sound: 'fanfare',
+          speedTrapKmh: Math.round(speedKmh)
         });
       }
 
@@ -424,6 +483,8 @@ export class OpenWorldEventController {
       this._updateCheckpointRace(dt, player, difficultyCrMult, toasts);
     } else if (this.activeKind === 'head_to_head') {
       this._updateHeadToHead(dt, player, difficultyCrMult, toasts);
+    } else if (this.activeKind === 'forzathon_live') {
+      this._updateForzathonLive(dt, player, difficultyCrMult, toasts);
     }
 
     return toasts;
@@ -630,20 +691,26 @@ export class OpenWorldEventController {
       if (this.checkpointIdx >= this.waypoints.length) {
         const finalTime = this.timerSec;
         const stars = this._computeStars(finalTime, ev.starTargets, true);
-        const cr = Math.round((8500 + stars * 9000) * crMult);
-        const xp = 2200 + stars * 1800;
+        const isGoliath = ev.type === 'goliath';
+        const cr = Math.round(((isGoliath ? 85000 : 8500) + stars * (isGoliath ? 25000 : 9000)) * crMult);
+        const xp = (isGoliath ? 12000 : 2200) + stars * (isGoliath ? 4000 : 1800);
+        const fp = isGoliath ? 80 + stars * 25 : stars * 18;
         this._recordStunt(ev.id, Number(finalTime.toFixed(2)), stars, true);
         this.career.profile.stats.racesCompleted++;
         if (stars >= 1) this.career.profile.stats.wins++;
-        this._award(cr, xp, stars * 18, player.team.id);
+        if (isGoliath) {
+          this.career.profile.stats.goliathCompleted = (this.career.profile.stats.goliathCompleted || 0) + 1;
+          this.career.profile.wheelspins += 2;
+        }
+        this._award(cr, xp, fp, player.team.id);
         this.career.checkPlaylistProgress();
         toasts.push({
           title: `${ev.name.toUpperCase()} — ${finalTime.toFixed(2)}s!`,
-          subtitle: stars >= 2 ? `VITTORIA HORIZON (${stars}★)` : `EVENTO COMPLETATO (${stars}★)`,
+          subtitle: isGoliath ? `THE GOLIATH COMPLETATO! (+2 WHEELSPIN)` : stars >= 2 ? `VITTORIA HORIZON (${stars}★)` : `EVENTO COMPLETATO (${stars}★)`,
           detail: `+${cr.toLocaleString()} CR · +${xp.toLocaleString()} XP · Target 3★: ${ev.starTargets[2]}s`,
           stars,
           accentColor: ev.color,
-          sound: 'fanfare'
+          sound: isGoliath ? 'barn' : 'fanfare'
         });
         this.cancelActiveEvent();
         return;
@@ -671,6 +738,97 @@ export class OpenWorldEventController {
       secondaryLabel: 'PROSSIMO GATE',
       secondaryValue: `${Math.round(dist)}m`,
       progressText: `CHECKPOINT ${this.checkpointIdx + 1} / ${this.waypoints.length}`
+    };
+  }
+
+  private _updateForzathonLive(dt: number, player: CarState, crMult: number, toasts: WorldToastEvent[]): void {
+    this.flTimeLeftSec -= dt;
+    const speedKmh = Math.abs(player.speed) * 3.6;
+
+    if (this.flTimeLeftSec <= 0) {
+      toasts.push({
+        title: 'FORZATHON LIVE TERMINATO',
+        subtitle: `ARRIVATO AL ROUND ${this.flRound}/3`,
+        detail: `+${this.flRound * 25} FP guadagnati!`,
+        accentColor: '#ef4444',
+        sound: 'tick'
+      });
+      this._award(this.flRound * 4500, this.flRound * 800, this.flRound * 25, player.team.id);
+      this.cancelActiveEvent();
+      return;
+    }
+
+    let target = 1200;
+    let label = 'ROUND 1/3 · SPRINT >180 KM/H';
+    let unit = 'm';
+
+    if (this.flRound === 1) {
+      if (speedKmh >= 180) {
+        this.flRoundProgress += Math.abs(player.speed) * dt;
+      }
+      target = 1200;
+      label = 'ROUND 1/3 · SPRINT >180 KM/H';
+      unit = 'm';
+    } else if (this.flRound === 2) {
+      if (player.isDrifting) {
+        this.flRoundProgress += Math.min(55, player.driftAngleDeg ?? 0) * Math.abs(player.speed) * dt * 28;
+      }
+      target = 25000;
+      label = 'ROUND 2/3 · DRIFT CHALLENGE';
+      unit = 'pts';
+    } else {
+      if (player.airborne) {
+        this.flRoundProgress += Math.abs(player.speed) * dt * 2.5;
+      } else if (speedKmh >= 220) {
+        this.flRoundProgress += Math.abs(player.speed) * dt * 0.6;
+      }
+      target = 800;
+      label = 'ROUND 3/3 · AIR & HYPER SPEED';
+      unit = 'pts';
+    }
+
+    if (this.flRoundProgress >= target) {
+      if (this.flRound < 3) {
+        this.flRound = (this.flRound + 1) as 2 | 3;
+        this.flRoundProgress = 0;
+        toasts.push({
+          title: `FORZATHON ROUND ${this.flRound - 1} COMPLETATO!`,
+          subtitle: this.flRound === 2 ? 'AVANTI: ROUND 2/3 — DRIFT 25.000 PTS' : 'FINALE: ROUND 3/3 — SALTI & ALTA VELOCITÀ!',
+          detail: `Tempo residuo: ${Math.ceil(this.flTimeLeftSec)}s`,
+          accentColor: '#ff1464',
+          sound: 'fanfare'
+        });
+      } else {
+        const cr = Math.round(35000 * crMult);
+        this.career.profile.superWheelspins += 1;
+        this._award(cr, 5000, 150, player.team.id);
+        this.career.checkPlaylistProgress();
+        toasts.push({
+          title: 'FORZATHON LIVE COMPLETATO (3/3)!',
+          subtitle: '+150 FP · +1 SUPER WHEELSPIN!',
+          detail: `+${cr.toLocaleString()} CR · +5.000 XP`,
+          stars: 3,
+          accentColor: '#ffb703',
+          sound: 'barn'
+        });
+        this.cancelActiveEvent();
+        return;
+      }
+    }
+
+    const mins = Math.floor(this.flTimeLeftSec / 60);
+    const secs = Math.floor(this.flTimeLeftSec % 60).toString().padStart(2, '0');
+    this.activeHud = {
+      active: true,
+      title: 'FORZATHON LIVE',
+      subtitle: label,
+      accentColor: '#ff1464',
+      kind: 'forzathon_live',
+      primaryMetricLabel: 'PROGRESSO',
+      primaryMetricValue: `${Math.round(this.flRoundProgress).toLocaleString()} / ${target.toLocaleString()} ${unit}`,
+      secondaryLabel: 'TIMER',
+      secondaryValue: `${mins}:${secs}`,
+      progressText: `ROUND ${this.flRound} DI 3 · PREMIO: +150 FP & SUPER WHEELSPIN`
     };
   }
 

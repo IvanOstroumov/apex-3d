@@ -33,8 +33,14 @@ import {
   LAKE_CENTER_Z,
   LAKE_RADIUS,
   LAKE_WATER_Y,
+  SEA_SHORE_Z,
+  SEA_WATER_Y,
+  STADIUM_CENTER_X,
+  STADIUM_CENTER_Z,
+  STADIUM_RADIUS,
   getBiomeAt
 } from './roadNetwork';
+import { buildExpansionBiomes } from './expansionBiomes';
 
 type QualityConfig = (typeof QUALITY_CONFIG)['high'];
 export type DragTreeState = 'off' | 'stage' | 'amber1' | 'amber2' | 'amber3' | 'green' | 'red';
@@ -592,7 +598,7 @@ export function buildOpenWorldScene(params: {
       }
     `
   });
-  const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(2900, 32, 20), skyMat);
+  const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(4500, 32, 20), skyMat);
   skyMesh.frustumCulled = false;
   group.add(skyMesh);
 
@@ -616,7 +622,7 @@ export function buildOpenWorldScene(params: {
   group.add(sunLight);
   group.add(sunLight.target);
 
-  // ==================== 2. SINGLE-PASS MULTI-BIOME PBR TERRAIN TEXTURE SPLATTING ====================
+  // ==================== 2. SINGLE-PASS 10-BIOME PBR TERRAIN TEXTURE SPLATTING (12x12 CHUNKS = 6x6 KM) ====================
   const terrainChunks: Array<{ mesh: THREE.Mesh; cx: number; cz: number; baseGeo: THREE.BufferGeometry }> = [];
   const terrainUniforms = {
     uCloudTime: { value: 0 },
@@ -679,23 +685,51 @@ export function buildOpenWorldScene(params: {
                 vec3 rockDetail  = texture2D(uTexRock, uvNear * 0.85).rgb;
                 vec3 sandDetail  = texture2D(uTexSand, uvNear * 0.75).rgb;`}
 
-           // Slope-based alpine cliff granite exposure + altitude rocky peaks!
            float slope = 1.0 - clamp(vOwWorldNorm.y, 0.0, 1.0);
            float rockMask = clamp(smoothstep(0.06, 0.24, slope) + smoothstep(52.0, 112.0, vOwWorldPos.y) * 0.72, 0.0, 1.0);
            float dirtMask = smoothstep(-0.25, 0.45, sin(vOwWorldPos.x * 0.0085) * cos(vOwWorldPos.z * 0.0075)) * (1.0 - rockMask) * 0.24;
 
-           // Preserve true scanned 2K Grass004 photogrammetry albedo shifted gently by normalized biome hue (NEVER double-darkened!)
            float tintLuma = max(0.08, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));
            vec3 tintHue = clamp(diffuseColor.rgb / tintLuma, vec3(0.62), vec3(1.42));
            vec3 meadowCol = grassDetail * mix(vec3(1.0), tintHue, 0.48) * 1.48;
            vec3 gravelCol = mix(meadowCol, sandDetail * 1.18, dirtMask);
            vec3 rockCol   = rockDetail * mix(vec3(1.05, 1.02, 0.98), vec3(0.84, 0.90, 0.98), uSnowFactor * 0.45);
+           vec3 splatCol  = mix(gravelCol, rockCol, rockMask);
 
-           vec3 splatCol = mix(gravelCol, rockCol, rockMask);
+           // RED CANYON & BAJA DESERT TERRACOTTA STRATA (Far West x < -1280)
+           float canyonMask = smoothstep(-1280.0, -1580.0, vOwWorldPos.x);
+           if (canyonMask > 0.01) {
+             float strata = 0.82 + 0.22 * sin(vOwWorldPos.y * 0.52 + sin(vOwWorldPos.x * 0.015) * 1.4);
+             vec3 desertSand = sandDetail * vec3(1.36, 0.92, 0.64);
+             vec3 redMesa = rockDetail * vec3(1.48, 0.72, 0.48) * strata;
+             float mesaRock = smoothstep(0.07, 0.22, slope) + smoothstep(26.0, 48.0, vOwWorldPos.y) * 0.65;
+             vec3 canyonCol = mix(desertSand, redMesa, clamp(mesaRock, 0.0, 1.0));
+             splatCol = mix(splatCol, canyonCol, canyonMask);
+           }
 
-           // Crisp glistening Winter snowpack on flatter ground while steep cliffs keep exposed rock!
+           // MEDITERRANEAN GOLDEN SANDY BEACHES (Far South z < -1520, low elevation)
+           float beachMask = smoothstep(-1520.0, -1720.0, vOwWorldPos.z) * (1.0 - smoothstep(2.5, 9.5, vOwWorldPos.y));
+           if (beachMask > 0.01) {
+             vec3 coastSand = sandDetail * vec3(1.32, 1.22, 0.94);
+             splatCol = mix(splatCol, coastSand, beachMask * 0.88);
+           }
+
+           // COASTAL CITY & NEON DOWNTOWN PAVED URBAN CONCRETE PLAZAS (East x ∈ [1450..2520], z ∈ [-1010..1010])
+           float cityX = smoothstep(1410.0, 1510.0, vOwWorldPos.x) * (1.0 - smoothstep(2460.0, 2560.0, vOwWorldPos.x));
+           float cityZ = smoothstep(-1050.0, -950.0, vOwWorldPos.z) * (1.0 - smoothstep(950.0, 1050.0, vOwWorldPos.z));
+           float cityMask = cityX * cityZ;
+           if (cityMask > 0.01) {
+             // Architectural concrete sidewalk slabs & subtle plaza expansion joints
+             vec2 tileUv = fract(vOwWorldPos.xz * 0.16);
+             float seam = smoothstep(0.0, 0.04, tileUv.x) * smoothstep(0.0, 0.04, tileUv.y);
+             float shadeVar = 0.92 + 0.08 * sin(floor(vOwWorldPos.x * 0.08) * 3.1 + floor(vOwWorldPos.z * 0.08) * 5.7);
+             vec3 urbanConcrete = mix(vec3(0.32, 0.35, 0.40), vec3(0.46, 0.49, 0.54), sandDetail.r) * shadeVar * mix(0.76, 1.0, seam);
+             splatCol = mix(splatCol, urbanConcrete, cityMask * 0.94);
+           }
+
+           // Winter snowpack (less snow in hot Red Canyon desert & salted Downtown streets!)
            if (uSnowFactor > 0.01) {
-             float snowCover = smoothstep(0.32, 0.08, slope) * uSnowFactor;
+             float snowCover = smoothstep(0.32, 0.08, slope) * uSnowFactor * (1.0 - canyonMask * 0.55) * (1.0 - cityMask * 0.42);
              float sparkle = 0.92 + 0.10 * sin(vOwWorldPos.x * 0.9) * cos(vOwWorldPos.z * 0.9);
              vec3 snowCol = vec3(0.86, 0.91, 0.97) * mix(0.86, 1.05, sandDetail.r) * sparkle;
              splatCol = mix(splatCol, snowCol, snowCover * 0.86);
@@ -714,15 +748,18 @@ export function buildOpenWorldScene(params: {
       );
   };
 
-  const CHUNKS_PER_SIDE = 8;
-  const TOTAL_SPAN = 3680;
-  const CHUNK_SIZE = TOTAL_SPAN / CHUNKS_PER_SIDE;
-  const CHUNK_SEG = !quality.shadows ? 12 : quality.treeMult >= 0.85 ? 20 : quality.treeMult >= 0.6 ? 18 : 14;
+  const CHUNKS_PER_SIDE = 12;
+  const TOTAL_SPAN = 6000;
+  const CHUNK_SIZE = TOTAL_SPAN / CHUNKS_PER_SIDE; // 500m per chunk -> ~28 chunks visible = identical GPU cost!
+  const CHUNK_SEG = !quality.shadows ? 10 : quality.treeMult >= 0.85 ? 18 : quality.treeMult >= 0.6 ? 16 : 12;
 
   const paintTerrainChunks = (season: SeasonType) => {
     const pal = SEASON_PALETTES[season];
     const tmpCol = new THREE.Color();
     const industrialCol = new THREE.Color('#6f747d');
+    const canyonCol = new THREE.Color('#c96a42');
+    const coastCol = new THREE.Color('#c8b482');
+    const cityCol = new THREE.Color('#5a6270');
     for (const ch of terrainChunks) {
       const posAttr = ch.baseGeo.attributes.position as THREE.BufferAttribute;
       const colAttr = ch.baseGeo.attributes.color as THREE.BufferAttribute;
@@ -731,7 +768,13 @@ export function buildOpenWorldScene(params: {
         const vy = posAttr.getY(i);
         const vz = posAttr.getZ(i);
         const biome = getBiomeAt(vx, vz);
-        if (vy > 64) {
+        if (biome === 'canyon') {
+          tmpCol.copy(canyonCol).lerp(pal.dirtTint, 0.25);
+        } else if (biome === 'coast' && vy < 5.5) {
+          tmpCol.copy(coastCol);
+        } else if (biome === 'city') {
+          tmpCol.copy(cityCol);
+        } else if (vy > 64) {
           tmpCol.copy(pal.hillTint).lerp(pal.alpineTint, THREE.MathUtils.clamp((vy - 64) / 62, 0, 1));
         } else if (biome === 'lake_rally') {
           tmpCol.copy(pal.grassTint).lerp(pal.dirtTint, 0.35);
@@ -781,17 +824,19 @@ export function buildOpenWorldScene(params: {
   }
   paintTerrainChunks(curSeason);
 
-  // Distant HLOD Mountain Skyline Ring (prevents empty horizon void at 350+ km/h!)
-  const hlodGeo = new THREE.CylinderGeometry(1950, 2150, 290, 72, 3, true);
+  // Distant HLOD Mountain Skyline Ring wrapping cleanly outside the 5.5x5.5 km world (open horizon over Southern Sea!)
+  const hlodGeo = new THREE.CylinderGeometry(3950, 4250, 340, 84, 3, true);
   const hPos = hlodGeo.attributes.position;
   for (let i = 0; i < hPos.count; i++) {
     const x = hPos.getX(i);
     const y = hPos.getY(i);
     const z = hPos.getZ(i);
     const ang = Math.atan2(z, x);
-    const frac = (y + 145) / 290;
-    const ridge = 0.35 + 0.38 * Math.abs(Math.sin(ang * 5.0 + 0.8)) + 0.27 * Math.abs(Math.cos(ang * 13.0));
-    hPos.setY(i, -18 + frac * 285 * ridge);
+    const frac = (y + 170) / 340;
+    // Lower ridge over the open Southern Mediterranean Sea (z < -1800) so the ocean horizon breathes!
+    const seaOpenMask = z < -1800 ? 0.14 : 1.0;
+    const ridge = (0.35 + 0.38 * Math.abs(Math.sin(ang * 5.0 + 0.8)) + 0.27 * Math.abs(Math.cos(ang * 13.0))) * seaOpenMask;
+    hPos.setY(i, -22 + frac * 340 * ridge);
   }
   hlodGeo.computeVertexNormals();
   const hlodMat = new THREE.MeshLambertMaterial({
@@ -802,7 +847,7 @@ export function buildOpenWorldScene(params: {
   const hlodSkyline = new THREE.Mesh(hlodGeo, hlodMat);
   group.add(hlodSkyline);
 
-  // ==================== 3. FRESNEL EMERALD LAKE (WATER ↔ FROZEN CRYSTALLINE ICE) ====================
+  // ==================== 3. FRESNEL EMERALD LAKE + MEDITERRANEAN SEA BAY ====================
   const lakeMat: THREE.MeshStandardMaterial | THREE.MeshPhongMaterial = useGpuPbr
     ? new THREE.MeshStandardMaterial({
         color: SEASON_PALETTES[curSeason].lakeColor,
@@ -829,6 +874,32 @@ export function buildOpenWorldScene(params: {
   lakeMesh.position.set(LAKE_CENTER_X, LAKE_WATER_Y + 0.16, LAKE_CENTER_Z);
   lakeMesh.receiveShadow = quality.shadows;
   group.add(lakeMesh);
+
+  // Sparkling Southern Mediterranean Sea Plane (beneath the 800m Ponte Orizzonte Suspension Bridge!)
+  const seaMat: THREE.MeshStandardMaterial | THREE.MeshPhongMaterial = useGpuPbr
+    ? new THREE.MeshStandardMaterial({
+        color: '#0b5c8e',
+        normalMap: pbrSand?.normal ?? null,
+        normalScale: new THREE.Vector2(0.30, 0.30),
+        roughness: 0.14,
+        metalness: 0.58,
+        envMap: envMap!,
+        envMapIntensity: 1.55,
+        transparent: false,
+        opacity: 1.0
+      })
+    : new THREE.MeshPhongMaterial({
+        color: '#0c659c',
+        normalMap: quality.shadows ? (pbrSand?.normal ?? null) : null,
+        normalScale: new THREE.Vector2(0.24, 0.24),
+        specular: '#bce8ff',
+        shininess: 125
+      });
+  const seaMesh = new THREE.Mesh(new THREE.PlaneGeometry(6600, 1950), seaMat);
+  seaMesh.rotation.x = -Math.PI / 2;
+  seaMesh.position.set(0, SEA_WATER_Y + 0.12, -2610);
+  seaMesh.receiveShadow = quality.shadows;
+  group.add(seaMesh);
 
   // ==================== 4. REAL PBR ROADS + PAINTED SHOULDERS/CURBS (4 DRAW CALLS TOTAL!) ====================
   const asphaltTex = createRoadAsphaltOverlayTexture();
@@ -861,22 +932,41 @@ export function buildOpenWorldScene(params: {
     b.idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
     b.vOff += 4;
 
-    // Grounded road shoulder / embankment skirt for asphalt & concrete roads (eliminates floating edges!)
+    // Grounded road shoulder skirt OR Bridge Box-Girder + Parapet Wall for Ocean Suspension Bridge!
     if (seg.surface !== 'dirt') {
-      const curbOut = seg.halfWidth + 2.4;
-      const ox = -seg.dirZ * curbOut;
-      const oz = seg.dirX * curbOut;
-      for (const sgn of [-1, 1]) {
-        const co = curbBucket.vOff;
-        curbBucket.pos.push(
-          seg.x0 + sgn * rx, seg.y0 + lift - 0.02, seg.z0 + sgn * rz,
-          seg.x0 + sgn * ox, seg.y0 - 1.35, seg.z0 + sgn * oz,
-          seg.x1 + sgn * rx, seg.y1 + lift - 0.02, seg.z1 + sgn * rz,
-          seg.x1 + sgn * ox, seg.y1 - 1.35, seg.z1 + sgn * oz
-        );
-        if (sgn > 0) curbBucket.idx.push(co, co + 1, co + 2, co + 1, co + 3, co + 2);
-        else curbBucket.idx.push(co, co + 2, co + 1, co + 1, co + 2, co + 3);
-        curbBucket.vOff += 4;
+      if (seg.isBridge) {
+        const deckOut = seg.halfWidth + 0.85;
+        const bx = -seg.dirZ * deckOut;
+        const bz = seg.dirX * deckOut;
+        for (const sgn of [-1, 1]) {
+          // Outer steel box-girder fascia (y + 1.15 parapet down to y - 2.2 structural underside)
+          const co = curbBucket.vOff;
+          curbBucket.pos.push(
+            seg.x0 + sgn * bx, seg.y0 + lift + 0.95, seg.z0 + sgn * bz,
+            seg.x0 + sgn * bx, seg.y0 - 2.2, seg.z0 + sgn * bz,
+            seg.x1 + sgn * bx, seg.y1 + lift + 0.95, seg.z1 + sgn * bz,
+            seg.x1 + sgn * bx, seg.y1 - 2.2, seg.z1 + sgn * bz
+          );
+          if (sgn > 0) curbBucket.idx.push(co, co + 1, co + 2, co + 1, co + 3, co + 2);
+          else curbBucket.idx.push(co, co + 2, co + 1, co + 1, co + 2, co + 3);
+          curbBucket.vOff += 4;
+        }
+      } else {
+        const curbOut = seg.halfWidth + 2.4;
+        const ox = -seg.dirZ * curbOut;
+        const oz = seg.dirX * curbOut;
+        for (const sgn of [-1, 1]) {
+          const co = curbBucket.vOff;
+          curbBucket.pos.push(
+            seg.x0 + sgn * rx, seg.y0 + lift - 0.02, seg.z0 + sgn * rz,
+            seg.x0 + sgn * ox, seg.y0 - 1.35, seg.z0 + sgn * oz,
+            seg.x1 + sgn * rx, seg.y1 + lift - 0.02, seg.z1 + sgn * rz,
+            seg.x1 + sgn * ox, seg.y1 - 1.35, seg.z1 + sgn * oz
+          );
+          if (sgn > 0) curbBucket.idx.push(co, co + 1, co + 2, co + 1, co + 3, co + 2);
+          else curbBucket.idx.push(co, co + 2, co + 1, co + 1, co + 2, co + 3);
+          curbBucket.vOff += 4;
+        }
       }
     }
   }
@@ -1081,61 +1171,247 @@ export function buildOpenWorldScene(params: {
   const propDummy = new THREE.Object3D();
   const propCol = new THREE.Color();
 
-  // Highway Lit Tunnels (Instanced ribbed concrete vault + LED ceiling bars)
+  // Watertight Continuous 3D Extruded Concrete Tunnels (Follows exact slope & curve — ZERO roof holes, ZERO grass bleed!)
+  const createTunnelInteriorTexture = (): THREE.CanvasTexture => {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 512;
+    const ctx = c.getContext('2d')!;
+    // Clean architectural concrete tunnel vault panels
+    ctx.fillStyle = '#5a6370';
+    ctx.fillRect(0, 0, 512, 512);
+    // Subtle ribbed concrete panel seams along tunnel length (V) and arch rings (U)
+    for (let x = 0; x < 512; x += 64) {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+      ctx.fillRect(x, 0, 4, 512);
+    }
+    for (let y = 0; y < 512; y += 64) {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+      ctx.fillRect(0, y, 512, 5);
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.14)';
+      ctx.fillRect(0, y + 5, 512, 3);
+    }
+    // Lower light-reflective ceramic white safety wall band near both tunnel bases (U near 0.10..0.24 & 0.76..0.90)
+    ctx.fillStyle = '#9aa6b8';
+    ctx.fillRect(36, 0, 62, 512);
+    ctx.fillRect(512 - 98, 0, 62, 512);
+    // Warm highway safety amber-orange reflector stripe along both lower walls
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(54, 0, 12, 512);
+    ctx.fillRect(512 - 66, 0, 12, 512);
+    // Bright ceiling indirect wash near crown (U around 0.5)
+    const crownGrad = ctx.createLinearGradient(170, 0, 342, 0);
+    crownGrad.addColorStop(0, 'rgba(255,244,214,0)');
+    crownGrad.addColorStop(0.5, 'rgba(255,244,214,0.32)');
+    crownGrad.addColorStop(1, 'rgba(255,244,214,0)');
+    ctx.fillStyle = crownGrad;
+    ctx.fillRect(170, 0, 172, 512);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+  };
+
+  const tunnelWallTex = createTunnelInteriorTexture();
   const tunnelSegs = network.segments.filter((s) => s.isTunnel);
   if (tunnelSegs.length > 0) {
-    const archGeo = new THREE.CylinderGeometry(14.5, 14.5, 15.6, 14, 1, true, 0, Math.PI);
-    archGeo.rotateZ(Math.PI / 2);
-    archGeo.rotateY(Math.PI / 2);
-    const archMat = new THREE.MeshLambertMaterial({
-      color: '#414854',
-      map: pbrRock?.albedo ?? null,
+    // Group contiguous tunnel segments per roadId into watertight continuous runs
+    const runs: Array<typeof tunnelSegs> = [];
+    for (const seg of tunnelSegs) {
+      const lastRun = runs[runs.length - 1];
+      if (lastRun) {
+        const prev = lastRun[lastRun.length - 1];
+        if (prev.roadId === seg.roadId && Math.hypot(prev.x1 - seg.x0, prev.z1 - seg.z0) < 2.5) {
+          lastRun.push(seg);
+          continue;
+        }
+      }
+      runs.push([seg]);
+    }
+
+    const tPos: number[] = [];
+    const tUv: number[] = [];
+    const tIdx: number[] = [];
+    let tVOff = 0;
+
+    const lPos: number[] = [];
+    const lIdx: number[] = [];
+    let lVOff = 0;
+
+    // Horseshoe concrete tunnel cross-section: 15 rings from buried left skirt (-2.6m) over arch (+9.1m) to buried right skirt (-2.6m)
+    const PROFILE_N = 14;
+    const portalConfigs: Array<{ x: number; y: number; z: number; yaw: number; halfW: number }> = [];
+
+    for (const run of runs) {
+      const stationCount = run.length + 1;
+      const pts: Array<{ x: number; y: number; z: number; rx: number; rz: number; halfW: number; distAcc: number }> = [];
+      let distAcc = 0;
+
+      for (let s = 0; s < stationCount; s++) {
+        const segPrev = s > 0 ? run[s - 1] : null;
+        const segNext = s < run.length ? run[s] : null;
+        const px = segNext ? segNext.x0 : segPrev!.x1;
+        const py = segNext ? segNext.y0 : segPrev!.y1;
+        const pz = segNext ? segNext.z0 : segPrev!.z1;
+        let dx = 0;
+        let dz = 0;
+        if (segPrev) { dx += segPrev.dirX; dz += segPrev.dirZ; }
+        if (segNext) { dx += segNext.dirX; dz += segNext.dirZ; }
+        const dl = Math.hypot(dx, dz) || 1;
+        dx /= dl; dz /= dl;
+        const rx = -dz;
+        const rz = dx;
+        const halfW = (segNext ?? segPrev!).halfWidth;
+        if (s > 0) distAcc += segPrev!.len;
+        pts.push({ x: px, y: py, z: pz, rx, rz, halfW, distAcc });
+
+        if (s === 0 || s === stationCount - 1) {
+          portalConfigs.push({ x: px, y: py, z: pz, yaw: Math.atan2(dx, dz), halfW });
+        }
+      }
+
+      // Extrude continuous watertight vault shell
+      const baseV = tVOff;
+      for (let s = 0; s < stationCount; s++) {
+        const st = pts[s];
+        const archR = st.halfW + 2.35;
+        const vCoord = st.distAcc / 16.0;
+        for (let k = 0; k <= PROFILE_N; k++) {
+          const u = k / PROFILE_N;
+          let side = 0;
+          let up = 0;
+          if (k === 0) {
+            side = -archR;
+            up = -2.8;
+          } else if (k === PROFILE_N) {
+            side = archR;
+            up = -2.8;
+          } else {
+            const ang = Math.PI - ((k - 1) / (PROFILE_N - 2)) * Math.PI; // PI (left) -> 0 (right)
+            side = Math.cos(ang) * archR;
+            up = 0.25 + Math.sin(ang) * 9.05;
+          }
+          tPos.push(st.x + st.rx * side, st.y + up, st.z + st.rz * side);
+          tUv.push(u, vCoord);
+          tVOff++;
+        }
+      }
+      const stride = PROFILE_N + 1;
+      for (let s = 0; s < stationCount - 1; s++) {
+        for (let k = 0; k < PROFILE_N; k++) {
+          const a = baseV + s * stride + k;
+          const b = a + 1;
+          const c = a + stride;
+          const d = c + 1;
+          tIdx.push(a, c, b, b, c, d);
+        }
+      }
+
+      // Extrude continuous glowing overhead LED light strip along tunnel ceiling crown
+      const baseL = lVOff;
+      for (let s = 0; s < stationCount; s++) {
+        const st = pts[s];
+        const lw = 0.65;
+        const ly = st.y + 8.95;
+        lPos.push(
+          st.x - st.rx * lw, ly, st.z - st.rz * lw,
+          st.x + st.rx * lw, ly, st.z + st.rz * lw
+        );
+        lVOff += 2;
+      }
+      for (let s = 0; s < stationCount - 1; s++) {
+        const a = baseL + s * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        lIdx.push(a, b, c, b, d, c);
+      }
+    }
+
+    const tunnelGeo = new THREE.BufferGeometry();
+    tunnelGeo.setAttribute('position', new THREE.Float32BufferAttribute(tPos, 3));
+    tunnelGeo.setAttribute('uv', new THREE.Float32BufferAttribute(tUv, 2));
+    tunnelGeo.setIndex(tIdx);
+    tunnelGeo.computeVertexNormals();
+    const tunnelMat = new THREE.MeshLambertMaterial({
+      color: '#cfd6e0',
+      emissive: '#343c4a',
+      emissiveIntensity: 0.72,
+      map: tunnelWallTex,
       side: THREE.DoubleSide
     });
-    const tunnelMesh = new THREE.InstancedMesh(archGeo, archMat, tunnelSegs.length);
-    const stripGeo = new THREE.BoxGeometry(1.1, 0.3, 11.0);
-    const stripMat = new THREE.MeshBasicMaterial({ color: '#fff2d6', toneMapped: false });
-    const stripMesh = new THREE.InstancedMesh(stripGeo, stripMat, tunnelSegs.length);
-    tunnelSegs.forEach((seg, i) => {
-      const mx = (seg.x0 + seg.x1) * 0.5;
-      const my = (seg.y0 + seg.y1) * 0.5;
-      const mz = (seg.z0 + seg.z1) * 0.5;
-      const yaw = Math.atan2(seg.dirX, seg.dirZ);
-      propDummy.position.set(mx, my - 0.4, mz);
-      propDummy.rotation.set(0, yaw, 0);
-      propDummy.scale.set(1, 0.72, 1.06);
-      propDummy.updateMatrix();
-      tunnelMesh.setMatrixAt(i, propDummy.matrix);
+    const tunnelShellMesh = new THREE.Mesh(tunnelGeo, tunnelMat);
+    group.add(tunnelShellMesh);
 
-      propDummy.position.set(mx, my + 8.8, mz);
-      propDummy.scale.set(1, 1, 1);
-      propDummy.updateMatrix();
-      stripMesh.setMatrixAt(i, propDummy.matrix);
-    });
-    tunnelMesh.instanceMatrix.needsUpdate = true;
-    stripMesh.instanceMatrix.needsUpdate = true;
-    group.add(tunnelMesh, stripMesh);
+    const ledGeo = new THREE.BufferGeometry();
+    ledGeo.setAttribute('position', new THREE.Float32BufferAttribute(lPos, 3));
+    ledGeo.setIndex(lIdx);
+    const ledMat = new THREE.MeshBasicMaterial({ color: '#fff6de', side: THREE.DoubleSide, toneMapped: false });
+    group.add(new THREE.Mesh(ledGeo, ledMat));
+
+    // Solid Concrete & Stone Tunnel Entrance/Exit Portal Frames (1 InstancedMesh draw call!)
+    if (portalConfigs.length > 0) {
+      const pParts: THREE.BufferGeometry[] = [];
+      const leftPillar = new THREE.BoxGeometry(3.2, 12.6, 2.8);
+      leftPillar.translate(-12.2, 5.2, 0);
+      pParts.push(leftPillar);
+      const rightPillar = new THREE.BoxGeometry(3.2, 12.6, 2.8);
+      rightPillar.translate(12.2, 5.2, 0);
+      pParts.push(rightPillar);
+      const lintel = new THREE.BoxGeometry(27.6, 3.6, 3.2);
+      lintel.translate(0, 10.6, 0);
+      pParts.push(lintel);
+      const portalGeo = mergeGeometries(pParts, false)!;
+      pParts.forEach((p) => p.dispose());
+      const portalInst = new THREE.InstancedMesh(
+        portalGeo,
+        new THREE.MeshLambertMaterial({ color: '#8f98a6', map: pbrStoneWall?.albedo ?? null }),
+        portalConfigs.length
+      );
+      portalConfigs.forEach((pc, idx) => {
+        propDummy.position.set(pc.x, pc.y, pc.z);
+        propDummy.rotation.set(0, pc.yaw, 0);
+        propDummy.scale.set(Math.max(0.85, (pc.halfW + 2.4) / 11.2), 1, 1);
+        propDummy.updateMatrix();
+        portalInst.setMatrixAt(idx, propDummy.matrix);
+      });
+      portalInst.instanceMatrix.needsUpdate = true;
+      group.add(portalInst);
+    }
   }
 
-  // Instanced Steel W-Beam Guardrails (Highway & Alpine Pass!)
+  // Instanced Steel W-Beam Guardrails (100% Continuous on Bridges + Highway, Alpine Pass, Canyon & Coast!)
   const guardSegs = network.segments.filter(
-    (s, idx) => !s.isTunnel && (s.roadId === 'grand_highway' || s.roadId === 'alpine_pass') && idx % 2 === 0
+    (s, idx) =>
+      !s.isTunnel &&
+      (s.isBridge ||
+        ((s.roadId === 'grand_highway' ||
+          s.roadId === 'alpine_pass' ||
+          s.roadId === 'coastal_bridge_highway' ||
+          s.roadId === 'coast_corniche' ||
+          s.roadId === 'canyon_gorge_highway') &&
+          idx % 2 === 0))
   );
   if (guardSegs.length > 0) {
-    const railGeo = new THREE.BoxGeometry(0.18, 0.52, 14.2);
-    const railMat = new THREE.MeshLambertMaterial({ color: '#bcc4d0' });
+    const railGeo = new THREE.BoxGeometry(0.24, 0.62, 14.2);
+    const railMat = new THREE.MeshLambertMaterial({ color: '#cfd7e3' });
     const guardInst = new THREE.InstancedMesh(railGeo, railMat, guardSegs.length * 2);
     let gIdx = 0;
     for (const seg of guardSegs) {
       const mx = (seg.x0 + seg.x1) * 0.5;
-      const my = (seg.y0 + seg.y1) * 0.5 + 0.78;
+      const my = (seg.y0 + seg.y1) * 0.5 + (seg.isBridge ? 1.02 : 0.78);
       const mz = (seg.z0 + seg.z1) * 0.5;
       const yaw = Math.atan2(seg.dirX, seg.dirZ);
-      const off = seg.halfWidth + 1.05;
+      const slopePitch = -Math.atan((seg.y1 - seg.y0) / Math.max(1, seg.len));
+      const off = seg.halfWidth + (seg.isBridge ? 0.72 : 1.05);
       for (const sgn of [-1, 1]) {
         propDummy.position.set(mx - seg.dirZ * off * sgn, my, mz + seg.dirX * off * sgn);
-        propDummy.rotation.set(0, yaw, 0);
-        propDummy.scale.set(1, 1, Math.max(0.5, seg.len / 13.5));
+        propDummy.rotation.order = 'YXZ';
+        propDummy.rotation.set(slopePitch, yaw, 0);
+        propDummy.scale.set(1, seg.isBridge ? 1.25 : 1, seg.isBridge ? (seg.len + 2.2) / 14.2 : Math.max(0.5, seg.len / 13.5));
         propDummy.updateMatrix();
         guardInst.setMatrixAt(gIdx++, propDummy.matrix);
       }
@@ -1147,7 +1423,7 @@ export function buildOpenWorldScene(params: {
   // Instanced FH6 Countryside Split-Oak Wooden Post-and-Rail Fences + Mossy Dry-Stone Walls (2 draw calls total!)
   if (quality.shadows && !isSoftwareRenderer) {
     const fenceSegs = network.segments.filter(
-      (s, idx) => !s.isTunnel && (s.roadId === 'lake_rally' || s.roadId === 'grand_highway') && idx % 3 === 0
+      (s, idx) => !s.isTunnel && !s.isBridge && (s.roadId === 'lake_rally' || s.roadId === 'grand_highway') && idx % 3 === 0
     );
     if (fenceSegs.length > 0) {
       const wfParts: THREE.BufferGeometry[] = [];
@@ -1216,8 +1492,13 @@ export function buildOpenWorldScene(params: {
       group.add(swInst);
     }
 
-    // 3D Raised Bicolore Red/White Apex Racing Curbs along Alpine Pass & Festival Ring (1 draw call!)
-    const rcSegs = network.segments.filter((s, idx) => !s.isTunnel && (s.roadId === 'alpine_pass' || s.roadId === 'festival_ring') && idx % 2 === 0);
+    // 3D Raised Bicolore Red/White Apex Racing Curbs along Alpine Pass, Festival Ring & Autodromo Horizon!
+    const rcSegs = network.segments.filter(
+      (s, idx) =>
+        !s.isTunnel &&
+        (s.roadId === 'alpine_pass' || s.roadId === 'festival_ring' || s.roadId === 'stadium_circuit') &&
+        idx % 2 === 0
+    );
     if (rcSegs.length > 0) {
       const rcGeo = new THREE.BoxGeometry(0.85, 0.12, 7.6);
       const rcMat = new THREE.MeshLambertMaterial({ map: getCurbTexture(['#d61f26', '#eef2f6']) });
@@ -1243,11 +1524,15 @@ export function buildOpenWorldScene(params: {
     }
   }
 
-  // Instanced Curved Modern Highway LED Streetlamps (2 draw calls: steel mast + LED head!)
+  // Instanced Curved Modern Highway, Bridge & Neon Downtown LED Streetlamps (2 draw calls total!)
   const lampSegs = network.segments.filter(
     (s, idx) =>
       !s.isTunnel &&
-      (s.roadId === 'grand_highway' || s.roadId === 'festival_ring' || s.roadId === 'central_spine') &&
+      (s.roadId === 'grand_highway' ||
+        s.roadId === 'festival_ring' ||
+        s.roadId === 'central_spine' ||
+        s.roadId === 'coastal_bridge_highway' ||
+        s.roadId.startsWith('city_')) &&
       idx % 4 === 0
   );
   const lampHeadMat = new THREE.MeshBasicMaterial({ color: '#fff3d6', toneMapped: false });
@@ -1259,7 +1544,7 @@ export function buildOpenWorldScene(params: {
     const headInst = new THREE.InstancedMesh(headGeo, lampHeadMat, lampSegs.length);
     lampSegs.forEach((seg, i) => {
       const sgn = i % 2 === 0 ? 1 : -1;
-      const off = seg.halfWidth + 2.2;
+      const off = seg.halfWidth + (seg.isBridge ? 1.15 : 2.35);
       const lx = seg.x0 - seg.dirZ * off * sgn;
       const lz = seg.z0 + seg.dirX * off * sgn;
       const yaw = Math.atan2(seg.dirX, seg.dirZ);
@@ -1793,12 +2078,24 @@ export function buildOpenWorldScene(params: {
   let bbPlaced = 0;
   let attempts = 0;
 
-  // First pass: scenic roadside tree corridors framing highways, Lake Loop & Alpine Pass!
+  const isTreeAllowedAt = (tx: number, tz: number): boolean => {
+    if (Math.hypot(tx, tz) < 176) return false;
+    if (tx > 580 && tx < 960 && Math.abs(tz) < 520) return false; // Airport
+    if (tx > 320 && tx < 1090 && tz < -560 && tz > -1200) return false; // Industrial Port
+    if (tx > 1340 && tz < 1240 && tz > -1480) return false; // Coastal City & Downtown
+    if (tx < -1340) return false; // Red Canyon & Baja Desert (uses cacti instead!)
+    if (tz < SEA_SHORE_Z + 120) return false; // Mediterranean Sea & sandy beaches
+    if (Math.hypot(tx - STADIUM_CENTER_X, tz - STADIUM_CENTER_Z) < STADIUM_RADIUS + 42) return false; // Horizon Stadium
+    if (Math.hypot(tx - LAKE_CENTER_X, tz - LAKE_CENTER_Z) < LAKE_RADIUS + 24) return false; // Emerald Lake
+    return true;
+  };
+
+  // First pass: scenic roadside tree corridors framing highways, Lake Loop, Stadium Foothills & Alpine Pass!
   const corridorTarget = Math.min(Math.floor(totalNearTrees * 0.45), 240);
   const segCount = network.segments.length;
   for (let i = 0; i < segCount && (decidPlaced + pinePlaced) < corridorTarget; i += Math.max(1, Math.floor(segCount / corridorTarget))) {
     const seg = network.segments[i];
-    if (seg.biome === 'airport' || seg.biome === 'festival') continue;
+    if (seg.biome === 'airport' || seg.biome === 'festival' || seg.biome === 'city' || seg.biome === 'canyon' || seg.isBridge) continue;
     const rx = -seg.dirZ;
     const rz = seg.dirX;
     for (const side of [-1, 1]) {
@@ -1807,13 +2104,11 @@ export function buildOpenWorldScene(params: {
       const offset = seg.halfWidth + 8.5 + Math.abs(Math.sin(seed)) * 13.0;
       const tx = (seg.x0 + seg.x1) * 0.5 + rx * side * offset;
       const tz = (seg.z0 + seg.z1) * 0.5 + rz * side * offset;
-      if (Math.hypot(tx, tz) < 172) continue;
-      if (tx > 580 && tx < 960 && Math.abs(tz) < 520) continue;
-      if (tx > 320 && tx < 1090 && tz < -560 && tz > -1200) continue;
-      if (Math.hypot(tx - LAKE_CENTER_X, tz - LAKE_CENTER_Z) < LAKE_RADIUS + 20) continue;
+      if (!isTreeAllowedAt(tx, tz)) continue;
       if (network.findNearestRoad(tx, tz).dist < seg.halfWidth + 6.5) continue;
 
       const ty = network.getGroundHeight(tx, tz, 'autumn', true);
+      if (ty < 0.8) continue;
       const isAlpine = ty > 24 || getBiomeAt(tx, tz) === 'alpine';
       const scl = 0.96 + Math.abs(Math.sin(seed * 2.7)) * 0.62;
       propDummy.position.set(tx, ty - 0.55, tz);
@@ -1835,21 +2130,19 @@ export function buildOpenWorldScene(params: {
     }
   }
 
-  while ((decidPlaced < decidCap || pinePlaced < pineCap) && attempts < totalNearTrees * 8) {
+  while ((decidPlaced < decidCap || pinePlaced < pineCap) && attempts < totalNearTrees * 14) {
     attempts++;
     const seed = attempts * 17.317;
     const rx = ((Math.sin(seed) * 43758.5453) % 1);
     const rz = ((Math.sin(seed * 1.43 + 8.7) * 29713.193) % 1);
-    const tx = (rx * 2 - 1) * 1380;
-    const tz = (rz * 2 - 1) * 1380;
+    const tx = (rx * 2 - 1) * 2420;
+    const tz = (rz * 2 - 1) * 2420;
 
-    if (Math.hypot(tx, tz) < 176) continue;
-    if (tx > 580 && tx < 960 && Math.abs(tz) < 520) continue;
-    if (tx > 320 && tx < 1090 && tz < -560 && tz > -1200) continue;
-    if (Math.hypot(tx - LAKE_CENTER_X, tz - LAKE_CENTER_Z) < LAKE_RADIUS + 26) continue;
+    if (!isTreeAllowedAt(tx, tz)) continue;
     if (network.findNearestRoad(tx, tz).dist < 22) continue;
 
     const ty = network.getGroundHeight(tx, tz, 'autumn', true);
+    if (ty < 0.8) continue;
     const isAlpine = ty > 28 || getBiomeAt(tx, tz) === 'alpine';
     const scl = 0.85 + Math.abs(Math.sin(seed * 2.3)) * 0.65;
 
@@ -1872,18 +2165,18 @@ export function buildOpenWorldScene(params: {
 
   // Scatter Far Distance Billboard Impostors on outer hills & mountain ridges!
   let bbAtt = 0;
-  while (bbPlaced < farBillboardCap && bbAtt < farBillboardCap * 5) {
+  while (bbPlaced < farBillboardCap && bbAtt < farBillboardCap * 8) {
     bbAtt++;
     const seed = bbAtt * 23.171 + 412;
     const ang = ((Math.sin(seed) * 43758.5453) % 1) * Math.PI * 2;
-    const rad = 760 + Math.abs((Math.sin(seed * 1.7) * 19381.1) % 1) * 840;
+    const rad = 820 + Math.abs((Math.sin(seed * 1.7) * 19381.1) % 1) * 1760;
     const tx = Math.cos(ang) * rad;
     const tz = Math.sin(ang) * rad;
-    if (Math.abs(tx) > 1620 || Math.abs(tz) > 1620) continue;
-    if (tx > 580 && tx < 960 && Math.abs(tz) < 520) continue;
-    if (Math.hypot(tx - LAKE_CENTER_X, tz - LAKE_CENTER_Z) < LAKE_RADIUS + 34) continue;
+    if (Math.abs(tx) > 2580 || Math.abs(tz) > 2580) continue;
+    if (!isTreeAllowedAt(tx, tz)) continue;
     if (network.findNearestRoad(tx, tz).dist < 26) continue;
     const ty = network.getGroundHeight(tx, tz, 'autumn', true);
+    if (ty < 1.2) continue;
     const scl = 1.05 + Math.abs(Math.sin(seed * 2.1)) * 0.85;
     propDummy.position.set(tx, ty - 0.65, tz);
     propDummy.rotation.set(0, seed % 6.28, 0);
@@ -1905,8 +2198,7 @@ export function buildOpenWorldScene(params: {
   pineCanopyInst.instanceMatrix.needsUpdate = true;
   farBillboardInst.instanceMatrix.needsUpdate = true;
 
-  // Ultra-Light FH6 Roadside 3D Grass Tufts (12 tris each -> 17x lighter than Blender clump, saves 450,000+ tris!)
-  // + Lush 8-Tri Alpha-Tested Fern/Bracken Shrubs (sharing decidCanopyMat -> 0 extra shaders!)
+  // Ultra-Light FH6 Roadside 3D Grass Tufts + Lush 8-Tri Alpha-Tested Fern/Bracken Shrubs
   let wildGrassMat: THREE.MeshLambertMaterial | null = null;
   let fastGrassGeo: THREE.BufferGeometry | null = null;
   let fernGeo: THREE.BufferGeometry | null = null;
@@ -1947,7 +2239,7 @@ export function buildOpenWorldScene(params: {
     const stepSeg = Math.max(1, Math.floor(segCount / Math.max(1, Math.floor(grassCap / 8))));
     for (let i = 0; i < segCount && gPlaced < grassCap; i += stepSeg) {
       const seg = network.segments[i];
-      if (seg.biome === 'airport') continue;
+      if (seg.biome === 'airport' || seg.biome === 'city' || seg.biome === 'canyon' || seg.isBridge) continue;
       const rx = -seg.dirZ;
       const rz = seg.dirX;
       for (const side of [-1, 1]) {
@@ -1958,9 +2250,11 @@ export function buildOpenWorldScene(params: {
           const gx = seg.x0 + (seg.x1 - seg.x0) * u + rx * side * lat;
           const gz = seg.z0 + (seg.z1 - seg.z0) * u + rz * side * lat;
           if (Math.hypot(gx, gz) < 166) continue;
+          if (gz < SEA_SHORE_Z + 50) continue;
           if (Math.hypot(gx - LAKE_CENTER_X, gz - LAKE_CENTER_Z) < LAKE_RADIUS + 14) continue;
           if (network.findNearestRoad(gx, gz).dist < seg.halfWidth + 1.35) continue;
           const gy = network.getGroundHeight(gx, gz, 'autumn', true);
+          if (gy < 0.8) continue;
           const gs = 0.72 + Math.abs(Math.sin(seed * 2.3)) * 0.62;
           propDummy.position.set(gx, gy - 0.14, gz);
           propDummy.rotation.set(0, seed % 6.28, 0);
@@ -1975,14 +2269,14 @@ export function buildOpenWorldScene(params: {
     grassInst.receiveShadow = false;
     group.add(grassInst);
 
-    // 8-Tri Roadside Fern & Bracken Shrubs (matches FH6 Monza/Alpine verge richness!)
+    // 8-Tri Roadside Fern & Bracken Shrubs
     const fernCap = Math.max(120, Math.round((quality.treeMult > 0.7 ? 650 : 350) * vegMult));
     fernGeo = buildFernBushGeo();
     fernInst = new THREE.InstancedMesh(fernGeo, decidCanopyMat, fernCap);
     const fStep = Math.max(1, Math.floor(segCount / Math.max(1, Math.floor(fernCap / 2))));
     for (let i = 0; i < segCount && fernPlaced < fernCap; i += fStep) {
       const seg = network.segments[i];
-      if (seg.biome === 'airport') continue;
+      if (seg.biome === 'airport' || seg.biome === 'city' || seg.biome === 'canyon' || seg.isBridge) continue;
       const rx = -seg.dirZ;
       const rz = seg.dirX;
       for (const side of [-1, 1]) {
@@ -1993,9 +2287,11 @@ export function buildOpenWorldScene(params: {
         const fx = seg.x0 + (seg.x1 - seg.x0) * u + rx * side * lat;
         const fz = seg.z0 + (seg.z1 - seg.z0) * u + rz * side * lat;
         if (Math.hypot(fx, fz) < 170) continue;
+        if (fz < SEA_SHORE_Z + 55) continue;
         if (Math.hypot(fx - LAKE_CENTER_X, fz - LAKE_CENTER_Z) < LAKE_RADIUS + 16) continue;
         if (network.findNearestRoad(fx, fz).dist < seg.halfWidth + 2.2) continue;
         const fy = network.getGroundHeight(fx, fz, 'autumn', true);
+        if (fy < 0.8) continue;
         const fs = 0.68 + Math.abs(Math.sin(seed * 2.7)) * 0.78;
         propDummy.position.set(fx, fy - 0.22, fz);
         propDummy.rotation.set(0, seed % 6.28, 0);
@@ -2329,6 +2625,16 @@ export function buildOpenWorldScene(params: {
     }
   };
 
+  // ==================== 15. v3.0 EXPANSION BIOMES (CITY, COAST+BRIDGE, RED CANYON, STADIUM, VILLAGES, HOUSES, LIVING WORLD) ====================
+  const expansionBiomes = buildExpansionBiomes({
+    parentGroup: group,
+    network,
+    pbrRockAlbedo: pbrRock?.albedo ?? null,
+    useShadows,
+    useGpuPbr,
+    envMap
+  });
+
   // ==================== ATMOSPHERE & DYNAMIC SEASON / TIME-OF-DAY CONTROLLER ====================
   const applyAtmosphere = (season: SeasonType, tod: TimeOfDayType, weather: WeatherType) => {
     curSeason = season;
@@ -2402,10 +2708,11 @@ export function buildOpenWorldScene(params: {
     hemiLight.groundColor.copy(pal.hemiGround);
     hemiLight.intensity = hemiInt;
 
-    // Streetlamps glow bright golden at sunset/night and soft pale during day
+    // Streetlamps & City Skyscraper Windows glow bright at dusk/night!
     lampHeadMat.color.set(tod === 'night' || tod === 'sunset' ? '#ffe099' : '#cbd5e1');
+    expansionBiomes.setNightFactor(tod === 'night' || tod === 'sunset', season);
 
-    scene.fog = new THREE.FogExp2(fog.getHex(), weather === 'rain' ? 0.0011 : 0.00044);
+    scene.fog = new THREE.FogExp2(fog.getHex(), weather === 'rain' ? 0.00105 : 0.00038);
     scene.background = fog;
 
     hlodMat.color.copy(pal.alpineTint).lerp(fog, 0.42);
@@ -2435,8 +2742,8 @@ export function buildOpenWorldScene(params: {
   applyAtmosphere(curSeason, curTod, curWeather);
   scene.add(group);
 
-  const drawDistSq = (quality.drawDist + 240) * (quality.drawDist + 240);
-  const zoneCullSq = (quality.drawDist + 640) * (quality.drawDist + 640);
+  const drawDistSq = (quality.drawDist + 280) * (quality.drawDist + 280);
+  const zoneCullSq = (quality.drawDist + 680) * (quality.drawDist + 680);
   let portalUpdateTick = 0;
 
   return {
@@ -2490,7 +2797,7 @@ export function buildOpenWorldScene(params: {
       // Rotate Ferris Wheel smoothly
       ferrisWheel.rotation.z = animClock * 0.14;
 
-      // Throttled portal animation + 45m proximity beam fade so nearby portal cylinder never clouds the vista!
+      // Throttled portal animation + 45m proximity beam fade
       portalUpdateTick++;
       if ((portalUpdateTick & 1) === 0) {
         const bobY = Math.sin(animClock * 2.4) * 0.55;
@@ -2526,10 +2833,10 @@ export function buildOpenWorldScene(params: {
       sunLight.target.position.set(sx, playerPos.y, sz);
       sunLight.target.updateMatrixWorld();
 
-      // Keep HDRI sky dome & HLOD mountain skyline centered on player
+      // Keep HDRI sky dome centered on player
       skyMesh.position.set(playerPos.x, 0, playerPos.z);
 
-      // 8x8 Terrain Chunk distance culling
+      // 12x12 Terrain Chunk distance culling (only ~28/144 chunks drawn per frame!)
       for (let i = 0; i < terrainChunks.length; i++) {
         const ch = terrainChunks[i];
         const dx = ch.cx - playerPos.x;
@@ -2537,16 +2844,18 @@ export function buildOpenWorldScene(params: {
         ch.mesh.visible = dx * dx + dz * dz <= drawDistSq;
       }
 
-      // Spatial Biome Zone Culling (skip Airport/Port/Festival draw calls when far away!)
+      // Spatial Biome Zone Culling (Core + 4 New Expansion Districts + Living World Animations!)
       const dFest = playerPos.x * playerPos.x + playerPos.z * playerPos.z;
       const dAir = (playerPos.x - 800) * (playerPos.x - 800) + (playerPos.z + 120) * (playerPos.z + 120);
       const dPort = (playerPos.x - 740) * (playerPos.x - 740) + (playerPos.z + 880) * (playerPos.z + 880);
       festivalGroup.visible = dFest <= zoneCullSq;
       airportGroup.visible = dAir <= zoneCullSq;
       portGroup.visible = dPort <= zoneCullSq;
+      expansionBiomes.update(dt, animClock, playerPos, zoneCullSq);
     },
     dispose(sc: THREE.Scene) {
       sc.remove(group);
+      expansionBiomes.dispose();
       asphaltTex.dispose();
       roadNormalTex?.dispose();
       roadOrmTex?.dispose();
@@ -2563,7 +2872,10 @@ export function buildOpenWorldScene(params: {
       hlodGeo.dispose();
       hlodMat.dispose();
       lakeMesh.geometry.dispose();
+      seaMesh.geometry.dispose();
       lakeMat.dispose();
+      seaMat.dispose();
+      tunnelWallTex.dispose();
       skyMesh.geometry.dispose();
       skyMat.dispose();
       decidTrunkGeo.dispose();

@@ -1657,11 +1657,13 @@ export const DEFAULT_SETTINGS: GameSettings = {
   customLiveryStyle: 'stock',
   customRimColor: '',
 
-  // 6. APEX HORIZON 2.4 Settings
+  // 6. APEX HORIZON 3.0 Settings
   season: 'autumn',
   rewindEnabled: true,
   driftAssist: true,
   trafficEnabled: true,
+  policePursuitEnabled: true,
+  worldDetailDensity: 'high',
   hudPreset: 'horizon',
   customPlateText: 'HORIZON',
   radioStation: 'pulse'

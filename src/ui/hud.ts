@@ -19,10 +19,13 @@ import {
   LAKE_CENTER_X,
   LAKE_CENTER_Z,
   LAKE_RADIUS,
+  SEA_SHORE_Z,
   getBiomeAt,
-  type WorldEventDef
+  type WorldEventDef,
+  type WorldHouseDef
 } from '../world/roadNetwork';
 import type { ActiveEventHUDState, WorldToastEvent } from '../world/openWorldEvents';
+import type { PolicePursuitHUDState } from '../world/trafficAI';
 import type { OnlineMapPlayer } from './worldMapUI';
 
 export type HudPresetId = 'horizon' | 'classic' | 'f1' | 'minimal';
@@ -41,6 +44,7 @@ const SURFACE_LABELS: Record<string, string> = {
   wet: 'BAGNATO',
   wet_asphalt: 'BAGNATO',
   dirt: 'STERRATO',
+  sand: 'SABBIA',
   grass: 'FUORISTRADA',
   snow: 'NEVE',
   ice: 'GHIACCIO'
@@ -52,7 +56,11 @@ const BIOME_LABELS: Record<string, string> = {
   airport: 'AEROPORTO & DRAG STRIP',
   alpine: 'PASSO ALPINO 12-TORNANTI',
   port: 'INDUSTRIAL PORT DRIFT',
-  lake_rally: 'LAGO SMERALDO RALLY'
+  lake_rally: 'LAGO SMERALDO RALLY',
+  city: 'COASTAL CITY & NEON DOWNTOWN',
+  coast: 'COSTA MEDITERRANEA & PONTE',
+  canyon: 'RED CANYON & BAJA DESERT',
+  stadium: 'HORIZON STUNT STADIUM'
 };
 
 const SEASON_LABELS: Record<SeasonType, string> = {
@@ -119,6 +127,7 @@ export class HorizonHUD {
   private skillBarEl: HTMLElement;
 
   private eventBoxEl: HTMLElement;
+  private policeHudEl: HTMLElement;
   private portalPromptEl: HTMLElement;
   private h2hPromptEl: HTMLElement;
   private rewindBannerEl: HTMLElement;
@@ -153,6 +162,7 @@ export class HorizonHUD {
   private lastPortalKey = '';
   private lastH2hKey = '';
   private lastEventHtml = '';
+  private lastPoliceHtml = '';
 
   constructor() {
     this.root = document.getElementById('fh4-hud-overlay')!;
@@ -209,6 +219,11 @@ export class HorizonHUD {
     this.skillBarEl = document.getElementById('fh4-skill-bar-fill')!;
 
     this.eventBoxEl = document.getElementById('fh4-active-event')!;
+    this.policeHudEl = document.createElement('div');
+    this.policeHudEl.id = 'fh4-police-hud';
+    this.policeHudEl.className = 'fh4-police-hud hidden';
+    (this.root.querySelector('.fh4-top-center') ?? this.root).appendChild(this.policeHudEl);
+
     this.portalPromptEl = document.getElementById('fh4-portal-prompt')!;
     this.h2hPromptEl = document.getElementById('fh4-h2h-prompt')!;
     this.rewindBannerEl = document.getElementById('fh4-rewind-banner')!;
@@ -347,12 +362,16 @@ export class HorizonHUD {
     skillChain?: SkillChainState;
     activeEvent?: ActiveEventHUDState | null;
     nearbyPortal?: WorldEventDef | null;
+    nearbyHouse?: WorldHouseDef | null;
+    nearbyHouseOwned?: boolean;
+    policeState?: PolicePursuitHUDState | null;
     nearbyRivalName?: string | null;
     dt: number;
   }): void {
     const {
       player, settings, fps, frameMs, credits, level,
-      radioLabel, onlineCount, roomCode, skillChain, activeEvent, nearbyPortal, nearbyRivalName, dt
+      radioLabel, onlineCount, roomCode, skillChain, activeEvent, nearbyPortal,
+      nearbyHouse, nearbyHouseOwned, policeState, nearbyRivalName, dt
     } = params;
 
     if (this.toastTimer > 0) {
@@ -436,6 +455,33 @@ export class HorizonHUD {
       this.skillWrapEl.classList.add('hidden');
     }
 
+    // Free-Roam Police Interceptor Pursuit HUD (ONLY visible during active chase!)
+    if (policeState && policeState.active) {
+      const isBust = policeState.bustProgress01 > 0.05;
+      const isEsc = policeState.escapeProgress01 > 0.02;
+      const barPct = Math.round((isBust ? policeState.bustProgress01 : policeState.escapeProgress01) * 100);
+      const statusText = isBust
+        ? 'ATTENZIONE: TI STANNO FERMANDO!'
+        : isEsc
+          ? `FUGA IN CORSO (${barPct}%) — DISTANZA ${policeState.nearestDistM}m`
+          : `INSEGUIMENTO VOLANTE · INTERCEPTOR A ${policeState.nearestDistM}m`;
+      const pHtml = `
+        <div class="fh4-pol-row">
+          <span class="fh4-pol-badge">POLIZIA · HEAT ${policeState.heat}/3</span>
+          <span class="fh4-pol-status">${statusText}</span>
+        </div>
+        <div class="fh4-pol-bar"><div class="fh4-pol-fill ${isBust ? 'bust' : 'escape'}" style="width:${barPct}%"></div></div>
+      `;
+      if (pHtml !== this.lastPoliceHtml) {
+        this.lastPoliceHtml = pHtml;
+        this.policeHudEl.innerHTML = pHtml;
+      }
+      this.policeHudEl.classList.remove('hidden');
+    } else if (this.lastPoliceHtml !== '') {
+      this.lastPoliceHtml = '';
+      this.policeHudEl.classList.add('hidden');
+    }
+
     // Active Event Box
     if (activeEvent && activeEvent.active) {
       this.eventBoxEl.classList.remove('hidden');
@@ -474,8 +520,21 @@ export class HorizonHUD {
       this.eventBoxEl.classList.add('hidden');
     }
 
-    // Event Portal Prompt
-    if (nearbyPortal && !activeEvent?.active) {
+    // Event Portal OR Player House Driveway Prompt
+    if (nearbyHouse && !activeEvent?.active) {
+      const hKey = `house_${nearbyHouse.id}_${nearbyHouseOwned ? 1 : 0}`;
+      if (this.lastPortalKey !== hKey) {
+        this.lastPortalKey = hKey;
+        this.portalPromptEl.innerHTML = `
+          <span class="fh4-keycap" style="background:#ffb703;color:#111">INVIO</span>
+          <div>
+            <strong>${nearbyHouse.name}</strong>
+            <span>${nearbyHouseOwned ? 'IMPOSTA RESIDENZA & APRI HUB' : `ACQUISTA CASA · ${nearbyHouse.priceCR.toLocaleString('it-IT')} CR (${nearbyHouse.perkTitle})`}</span>
+          </div>
+        `;
+      }
+      this.portalPromptEl.classList.remove('hidden');
+    } else if (nearbyPortal && !activeEvent?.active) {
       if (this.lastPortalKey !== nearbyPortal.id) {
         this.lastPortalKey = nearbyPortal.id;
         this.portalPromptEl.innerHTML = `
@@ -531,7 +590,7 @@ export class HorizonHUD {
       const rpmFrac = Math.max(0, Math.min(1, player.rpm / Math.max(1000, maxRpm)));
       const peakHp = player.effectiveSpec?.powerHP ?? Math.round(player.team.physics.icePowerKW * 1.3596);
       const estHp = Math.round(peakHp * Math.max(0.06, player.throttleInput * (0.45 + 0.55 * rpmFrac)));
-      const gripPct = player.surfaceType === 'ice' ? 42 : player.surfaceType === 'snow' ? 68 : player.surfaceType === 'dirt' ? 78 : player.surfaceType === 'grass' ? 64 : player.surfaceType === 'wet' ? 86 : 100;
+      const gripPct = player.surfaceType === 'ice' ? 42 : player.surfaceType === 'snow' ? 68 : player.surfaceType === 'sand' ? 74 : player.surfaceType === 'dirt' ? 78 : player.surfaceType === 'grass' ? 64 : player.surfaceType === 'wet' ? 86 : 100;
       this.telSurfaceEl.textContent = `${surfStr} · ${gripPct}% GRIP`;
       this.telHpEl.textContent = `${estHp} CV`;
       this.telRpmEl.textContent = `${Math.round(player.rpm).toLocaleString()} RPM`;
@@ -582,6 +641,13 @@ export class HorizonHUD {
       (wx - player.pos.x) * scale,
       -(wz - player.pos.z) * scale
     ];
+
+    // Mediterranean Sea along Southern Coast
+    const [, seaLocalY] = toLocal(player.pos.x, SEA_SHORE_Z);
+    if (seaLocalY < 260) {
+      ctx.fillStyle = season === 'winter' ? 'rgba(30,64,104,0.60)' : 'rgba(12,96,138,0.52)';
+      ctx.fillRect(-350, seaLocalY, 700, 420);
+    }
 
     // Lake
     const [lx, ly] = toLocal(LAKE_CENTER_X, LAKE_CENTER_Z);

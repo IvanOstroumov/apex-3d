@@ -14,7 +14,11 @@ export class SoundEngine {
   private engineGain!: GainNode;
   private engineFilter!: BiquadFilterNode;
   private tunnelDelay!: DelayNode;
+  private tunnelDelay2!: DelayNode;
   private tunnelWet!: GainNode;
+  private policeOsc!: OscillatorNode;
+  private policeGain!: GainNode;
+  private lastSmashTime = 0;
   private oscMain!: OscillatorNode;
   private oscHarm!: OscillatorNode;
   private oscSub!: OscillatorNode;
@@ -57,7 +61,7 @@ export class SoundEngine {
     this.duckGain.gain.value = 1.0;
     this.duckGain.connect(this.masterGain);
 
-    // 1. Warm Player V6 Turbo-Hybrid Exhaust Synth (no harsh piercing distortion)
+    // 1. Warm Player Exhaust Synth + Dual-Tap Stereo Concrete Tunnel Reverb!
     this.engineGain = this.ctx.createGain();
     this.engineGain.gain.value = 0;
 
@@ -70,8 +74,17 @@ export class SoundEngine {
     shaper.curve = this._makeWarmSaturationCurve(6);
     shaper.oversample = '2x';
 
-    this.tunnelDelay = this.ctx.createDelay(0.25);
-    this.tunnelDelay.delayTime.value = 0.055;
+    // Dual-tap concrete tunnel echo + resonant feedback tail
+    this.tunnelDelay = this.ctx.createDelay(0.35);
+    this.tunnelDelay.delayTime.value = 0.058;
+    this.tunnelDelay2 = this.ctx.createDelay(0.35);
+    this.tunnelDelay2.delayTime.value = 0.096;
+    const tunnelWallFilter = this.ctx.createBiquadFilter();
+    tunnelWallFilter.type = 'bandpass';
+    tunnelWallFilter.frequency.value = 780;
+    tunnelWallFilter.Q.value = 0.85;
+    const tunnelFb = this.ctx.createGain();
+    tunnelFb.gain.value = 0.42;
     this.tunnelWet = this.ctx.createGain();
     this.tunnelWet.gain.value = 0;
 
@@ -101,13 +114,34 @@ export class SoundEngine {
     this.oscSub.connect(gSub).connect(shaper);
     shaper.connect(this.engineFilter).connect(this.engineGain);
     this.engineGain.connect(this.duckGain);
-    this.engineGain.connect(this.tunnelDelay).connect(this.tunnelWet).connect(this.duckGain);
+
+    // Connect rich dual-tap feedback tunnel echo bus!
+    this.engineGain.connect(this.tunnelDelay);
+    this.tunnelDelay.connect(tunnelWallFilter);
+    tunnelWallFilter.connect(this.tunnelDelay2);
+    this.tunnelDelay2.connect(tunnelFb).connect(this.tunnelDelay);
+    tunnelWallFilter.connect(this.tunnelWet);
+    this.tunnelDelay2.connect(this.tunnelWet);
+    this.tunnelWet.connect(this.duckGain);
 
     const turboFilter = this.ctx.createBiquadFilter();
     turboFilter.type = 'bandpass';
     turboFilter.frequency.value = 820;
     turboFilter.Q.value = 1.5;
     this.oscTurbo.connect(turboFilter).connect(this.turboGain).connect(this.duckGain);
+
+    // Dedicated Spatial Police Interceptor Pursuit Siren
+    this.policeOsc = this.ctx.createOscillator();
+    this.policeOsc.type = 'triangle';
+    this.policeOsc.frequency.value = 720;
+    const policeFlt = this.ctx.createBiquadFilter();
+    policeFlt.type = 'bandpass';
+    policeFlt.frequency.value = 920;
+    policeFlt.Q.value = 1.8;
+    this.policeGain = this.ctx.createGain();
+    this.policeGain.gain.value = 0;
+    this.policeOsc.connect(policeFlt).connect(this.policeGain).connect(this.duckGain);
+    this.policeOsc.start();
 
     this.oscMain.start();
     this.oscHarm.start();
@@ -227,6 +261,52 @@ export class SoundEngine {
     this.screechGain.gain.setTargetAtTime(0, now, 0.06);
     this.rumbleGain.gain.setTargetAtTime(0, now, 0.06);
     this.windGain.gain.setTargetAtTime(0, now, 0.06);
+    this.policeGain.gain.setTargetAtTime(0, now, 0.06);
+  }
+
+  public setPolicePursuitAudio(intensity01: number): void {
+    if (!this.initialized || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    const clamped = Math.max(0, Math.min(1, intensity01));
+    if (clamped <= 0.01) {
+      this.policeGain.gain.setTargetAtTime(0, now, 0.08);
+      return;
+    }
+    // Authentic European/Interceptor dual-tone sweep wail!
+    const wail = 760 + Math.sin(now * 5.6) * 260;
+    this.policeOsc.frequency.setTargetAtTime(wail, now, 0.025);
+    this.policeGain.gain.setTargetAtTime(0.052 * clamped, now, 0.06);
+  }
+
+  public playSmashCrunch(kind: 'cone' | 'bollard' | 'fence' | 'cactus' = 'cone'): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastSmashTime < 0.09) return;
+    this.lastSmashTime = now;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const flt = this.ctx.createBiquadFilter();
+    flt.type = 'bandpass';
+    flt.frequency.value = kind === 'fence' ? 620 : kind === 'cactus' ? 480 : kind === 'bollard' ? 1150 : 880;
+    flt.Q.value = 1.4;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(kind === 'fence' ? 0.16 : 0.12, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    src.connect(flt).connect(g).connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.12);
+
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(kind === 'bollard' ? 240 : 145, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.08);
+    og.gain.setValueAtTime(0.11, now);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(og).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.095);
   }
 
   update(car: CarState, allCars: CarState[] = []): void {
@@ -282,7 +362,7 @@ export class SoundEngine {
     this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.035);
     this.engineGain.gain.setTargetAtTime(0.11 + car.throttleInput * 0.10 + rpmNorm * 0.07, now, 0.035);
 
-    this.tunnelWet.gain.setTargetAtTime(car.inTunnel ? 0.24 : 0.0, now, 0.08);
+    this.tunnelWet.gain.setTargetAtTime(car.inTunnel ? 0.42 : 0.0, now, 0.07);
 
     // Police Siren Wail OR Supercharger/Turbo/MGU-H Whine
     const upTurbo = car.effectiveSpec?.turboType || 'none';
@@ -350,7 +430,7 @@ export class SoundEngine {
     if (car.justDownshifted) this.playShiftPop(true);
 
     const maxSlip = Math.max(car.slipRatio, car.frontLockup || 0, car.isDrifting ? 0.82 : 0);
-    const onDirtOrSnow = car.surfaceType === 'dirt' || car.surfaceType === 'grass' || car.surfaceType === 'snow';
+    const onDirtOrSnow = car.surfaceType === 'dirt' || car.surfaceType === 'sand' || car.surfaceType === 'grass' || car.surfaceType === 'snow';
     const screechAmt = !onDirtOrSnow && !car.airborne && Math.abs(car.speed) > 10 && maxSlip > 0.34
       ? Math.min(0.13, (maxSlip - 0.32) * 0.20)
       : 0;

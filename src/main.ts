@@ -61,10 +61,19 @@ import {
   createDriverNametagSprite,
   MultiplayerRoomManager
 } from './net/multiplayer';
-import { HorizonWorldNetwork, type WorldEventDef } from './world/roadNetwork';
+import {
+  GARAGE_CENTER_X,
+  GARAGE_CENTER_Z,
+  GARAGE_ROOF_Y,
+  HorizonWorldNetwork,
+  STADIUM_CENTER_X,
+  STADIUM_CENTER_Z,
+  type WorldEventDef
+} from './world/roadNetwork';
 import { buildOpenWorldScene, type OpenWorldSceneHandle } from './world/openWorldBuilder';
 import { OpenWorldTrafficManager } from './world/trafficAI';
 import { OpenWorldEventController } from './world/openWorldEvents';
+import { SmashablesManager } from './world/smashables';
 import { HorizonUIController } from './ui/horizonUI';
 import { HorizonHUD, formatTime } from './ui/hud';
 import { WheelspinOverlayUI } from './ui/wheelspinUI';
@@ -163,7 +172,7 @@ async function boot() {
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.25, 3400);
+  const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.28, 5200);
 
   let dynResScale = 1.0;
   let lastGovCheckMs = performance.now();
@@ -171,7 +180,7 @@ async function boot() {
 
   // Open World handles declared early so applyRendererQuality can update them live!
   let openWorldScene: OpenWorldSceneHandle | null = null;
-  let aerialMapState: Aerial3DMapState = { active: false, centerX: 0, centerZ: 0, zoom: 0.24 };
+  let aerialMapState: Aerial3DMapState = { active: false, centerX: 0, centerZ: 0, zoom: 0.14 };
 
   const applyCanvasResolution = () => {
     const q = QUALITY_CONFIG[settings.quality];
@@ -212,7 +221,7 @@ async function boot() {
   await fh6Assets.preloadAll(renderer);
   showroom.enhanceWithLoadedAssets(settings.season || 'autumn');
   loadFill.style.width = '88%';
-  loadStatus.textContent = 'PREPARAZIONE HORIZON VALLEY (3.2 × 3.2 KM)...';
+  loadStatus.textContent = 'PREPARAZIONE HORIZON VALLEY EXPANDED (5.5 × 5.5 KM · 10 BIOMI)...';
 
   // Active gameplay state
   let appState: AppState = 'menu';
@@ -229,6 +238,7 @@ async function boot() {
 
   // Open World handles (openWorldScene declared above)
   let trafficMgr: OpenWorldTrafficManager | null = null;
+  let smashMgr: SmashablesManager | null = null;
   let owEvents: OpenWorldEventController | null = null;
   let gpsRoute: THREE.Vector3[] = [];
   let onlineMapPlayers: OnlineMapPlayer[] = [];
@@ -349,6 +359,29 @@ async function boot() {
       const toast = owEvents.startPortalEvent(ev, playerCar, () => returnToMenu());
       if (toast) hud.showToast(toast, 3.8);
     },
+    onBuyOrSelectHouse: (house) => {
+      const res = career.buyHouse(house.id);
+      if (res.ok) {
+        sound.playFanfare(true);
+        hud.showToast({
+          title: house.name.toUpperCase(),
+          subtitle: `PERK ATTIVO: ${house.perkTitle}`,
+          detail: res.msg,
+          stars: 3,
+          accentColor: '#ffb703',
+          sound: 'fanfare'
+        }, 4.2);
+      } else {
+        hud.showToast({
+          title: 'CREDITI INSUFFICIENTI',
+          subtitle: house.name.toUpperCase(),
+          detail: res.msg,
+          accentColor: '#ef4444',
+          sound: 'tick'
+        }, 3.2);
+      }
+      return res;
+    },
     onClose: () => {
       aerialMapState.active = false;
       camera.fov = 62;
@@ -399,6 +432,10 @@ async function boot() {
     if (trafficMgr) {
       trafficMgr.dispose(scene);
       trafficMgr = null;
+    }
+    if (smashMgr) {
+      smashMgr.dispose(scene);
+      smashMgr = null;
     }
     if (openWorldScene) {
       openWorldScene.dispose(scene);
@@ -465,15 +502,18 @@ async function boot() {
       vegetationDensity: settings.vegetationDensity || 'high',
       shadowQuality: settings.shadowQuality
     });
-    // Keep global scene.environment null so matte terrain/trees/props never execute costly CubeUV PMREM!
-    // Real HDRI reflections are attached explicitly to the hero car, glossy asphalt, lake & plaza on real GPUs.
     scene.environment = null;
 
     const team = horizonUI.getSelectedTeam();
     const upg = career.getUpgrades(team.id);
     const spec = computeEffectiveCarSpec(team, upg);
 
-    const spawnPos = new THREE.Vector3(0, worldNetwork.getGroundHeight(0, -32, season), -32);
+    const activeHouse = !opts.eventId ? career.getActiveHouse() : null;
+    const spawnX = activeHouse ? activeHouse.x : 0;
+    const spawnZ = activeHouse ? activeHouse.z : -32;
+    const spawnYaw = activeHouse ? activeHouse.spawnYaw : 0;
+    const spawnPos = new THREE.Vector3(spawnX, worldNetwork.getGroundHeight(spawnX, spawnZ, season), spawnZ);
+
     playerCar = createOpenWorldCarState({
       id: 'player',
       team,
@@ -481,7 +521,7 @@ async function boot() {
       code: mp.driverName.slice(0, 3).toUpperCase(),
       isPlayer: true,
       spawnPos,
-      spawnYaw: 0,
+      spawnYaw,
       settings
     });
     playerCar.effectiveSpec = spec;
@@ -495,6 +535,7 @@ async function boot() {
     updateCarVisuals(playerVisual, playerCar, 0.016, performance.now(), CAM_MODES[activeCamIdx] === 'cockpit');
 
     trafficMgr = new OpenWorldTrafficManager(scene, worldNetwork, settings.trafficDensity || 'normal');
+    smashMgr = new SmashablesManager(scene, worldNetwork, settings.worldDetailDensity || 'high');
     owEvents = new OpenWorldEventController(worldNetwork, openWorldScene, career);
     vfx = new VFXManager(scene, settings.weather, season, !isSoftwareRenderer && settings.quality !== 'low');
     skillChain.configureForCar(career, team.id);
@@ -515,8 +556,16 @@ async function boot() {
     }
 
     // Snap camera immediately behind player car
-    camPosSmooth.set(spawnPos.x, spawnPos.y + 3.2, spawnPos.z - 8.2);
-    camLookSmooth.set(spawnPos.x, spawnPos.y + 1.0, spawnPos.z + 10);
+    camPosSmooth.set(
+      spawnPos.x - Math.sin(spawnYaw) * 8.2,
+      spawnPos.y + 3.2,
+      spawnPos.z - Math.cos(spawnYaw) * 8.2
+    );
+    camLookSmooth.set(
+      spawnPos.x + Math.sin(spawnYaw) * 10,
+      spawnPos.y + 1.0,
+      spawnPos.z + Math.cos(spawnYaw) * 10
+    );
 
     // Non-blocking async shader pre-compilation warm-up (eliminates mid-drive compile stutters!)
     const anyRenderer = renderer as THREE.WebGLRenderer & { compileAsync?: (s: THREE.Scene, c: THREE.Camera) => Promise<void> };
@@ -775,6 +824,14 @@ async function boot() {
     },
     onInteract: () => {
       if (appState !== 'open_world' || !playerCar || !owEvents || paused) return;
+      if (owEvents.nearbyHouse) {
+        const toast = owEvents.interactNearbyHouse(() => returnToMenu());
+        if (toast) {
+          hud.showToast(toast, 4.2);
+          if (toast.sound === 'barn' || toast.sound === 'fanfare') sound.playFanfare(true);
+        }
+        return;
+      }
       if (owEvents.nearbyPortal) {
         const ev = owEvents.nearbyPortal;
         if (ev.type === 'street_scene') {
@@ -987,9 +1044,9 @@ async function boot() {
     camPosSmooth.lerp(camDesiredPosScratch, alpha);
     camLookSmooth.lerp(camDesiredLookScratch, 1 - Math.exp(-dt * 20));
 
-    // Prevent camera from dipping below terrain in Open World!
+    // Prevent camera from dipping below terrain or elevated decks in Open World!
     if (appState === 'open_world') {
-      const groundAtCam = worldNetwork.getGroundHeight(camPosSmooth.x, camPosSmooth.z, settings.season || 'autumn');
+      const groundAtCam = worldNetwork.getGroundHeight(camPosSmooth.x, camPosSmooth.z, settings.season || 'autumn', false, carY);
       if (camPosSmooth.y < groundAtCam + 0.75) camPosSmooth.y = groundAtCam + 0.75;
     }
 
@@ -1268,6 +1325,104 @@ async function boot() {
         resetCarInOpenWorld(playerCar, new THREE.Vector3(-110, y, 420), -0.45);
       }
     },
+    teleportTo: (x: number, z: number, yaw = 0, yOverride?: number) => {
+      if (!playerCar || !playerVisual) return null;
+      const y = yOverride !== undefined ? yOverride : worldNetwork.getGroundHeight(x, z, settings.season || 'autumn', false, yOverride ?? -999);
+      resetCarInOpenWorld(playerCar, new THREE.Vector3(x, y, z), yaw);
+      camPosSmooth.set(x - Math.sin(yaw) * 7.8, y + 2.6, z - Math.cos(yaw) * 7.8);
+      camLookSmooth.set(x + Math.sin(yaw) * 14, y + 1.1, z + Math.cos(yaw) * 14);
+      updateCarVisuals(playerVisual, playerCar, 0.016, performance.now(), false, 1.0);
+      openWorldScene?.update(0.016, playerCar.pos);
+      updateDrivingCamera(playerCar, 0.5, 1.0);
+      renderFrame(0.016);
+      return { x: playerCar.pos.x, y: playerCar.pos.y, z: playerCar.pos.z };
+    },
+    teleportDowntown: () => {
+      if (!playerCar) return;
+      const y = worldNetwork.getGroundHeight(1880, -180, settings.season || 'autumn');
+      resetCarInOpenWorld(playerCar, new THREE.Vector3(1880, y, -180), 0.08);
+      camPosSmooth.set(1880 - 1.2, y + 3.2, -180 - 9.5);
+      camLookSmooth.set(1880 + 4, y + 4.5, -180 + 45);
+      openWorldScene?.update(0.016, playerCar.pos);
+    },
+    teleportParkingRoof: () => {
+      if (!playerCar) return;
+      resetCarInOpenWorld(playerCar, new THREE.Vector3(GARAGE_CENTER_X + 20, GARAGE_ROOF_Y, GARAGE_CENTER_Z + 18), -Math.PI * 0.5);
+      camPosSmooth.set(GARAGE_CENTER_X + 30, GARAGE_ROOF_Y + 3.2, GARAGE_CENTER_Z + 18);
+      camLookSmooth.set(GARAGE_CENTER_X - 40, GARAGE_ROOF_Y + 1.0, GARAGE_CENTER_Z + 18);
+      openWorldScene?.update(0.016, playerCar.pos);
+    },
+    teleportBridge: () => {
+      if (!playerCar) return;
+      resetCarInOpenWorld(playerCar, new THREE.Vector3(240, 22.0, -2092), Math.PI * 0.5);
+      camPosSmooth.set(229, 25.4, -2092);
+      camLookSmooth.set(420, 24.5, -2092);
+      openWorldScene?.update(0.016, playerCar.pos);
+    },
+    teleportRedCanyon: () => {
+      if (!playerCar) return;
+      const y = worldNetwork.getGroundHeight(-1840, 85, settings.season || 'autumn');
+      resetCarInOpenWorld(playerCar, new THREE.Vector3(-1840, y, 85), Math.PI);
+      camPosSmooth.set(-1840, y + 3.2, 95);
+      camLookSmooth.set(-1840, y + 4.0, -25);
+      openWorldScene?.update(0.016, playerCar.pos);
+    },
+    teleportStadium: () => {
+      if (!playerCar) return;
+      resetCarInOpenWorld(playerCar, new THREE.Vector3(STADIUM_CENTER_X, 6.05, STADIUM_CENTER_Z - 125), 0);
+      camPosSmooth.set(STADIUM_CENTER_X, 9.6, STADIUM_CENTER_Z - 135);
+      camLookSmooth.set(STADIUM_CENTER_X, 9.0, STADIUM_CENTER_Z);
+      openWorldScene?.update(0.016, playerCar.pos);
+    },
+    teleportAlpineTunnel: () => {
+      if (!playerCar) return;
+      const seg = worldNetwork.segments.find((s) => s.roadId === 'alpine_pass' && s.isTunnel);
+      if (!seg) return;
+      const mx = (seg.x0 + seg.x1) * 0.5;
+      const my = (seg.y0 + seg.y1) * 0.5;
+      const mz = (seg.z0 + seg.z1) * 0.5;
+      const yaw = Math.atan2(seg.dirX, seg.dirZ);
+      resetCarInOpenWorld(playerCar, new THREE.Vector3(mx, my, mz), yaw);
+      camPosSmooth.set(mx - Math.sin(yaw) * 7.5, my + 2.4, mz - Math.cos(yaw) * 7.5);
+      camLookSmooth.set(mx + Math.sin(yaw) * 18, my + 1.2, mz + Math.cos(yaw) * 18);
+      openWorldScene?.update(0.016, playerCar.pos);
+    },
+    teleportToNearestSmashable: () => {
+      if (!playerCar || !smashMgr) return null;
+      const prop = smashMgr.getNearestIntactProp(playerCar.pos.x, playerCar.pos.z);
+      if (!prop) return null;
+      resetCarInOpenWorld(playerCar, new THREE.Vector3(prop.x, prop.y, prop.z - 8), 0);
+      return prop;
+    },
+    buyHouseTest: (houseId: string) => {
+      career.profile.credits = Math.max(career.profile.credits, 500000);
+      const res = career.buyHouse(houseId);
+      return { ...res, fastTravelCost: career.getFastTravelCost(), ownedHouses: career.profile.ownedHouseIds };
+    },
+    triggerPoliceTest: () => {
+      if (!playerCar || !trafficMgr) return false;
+      return trafficMgr.triggerPolicePursuit(playerCar, 1, settings.season || 'autumn');
+    },
+    getV30State: () => ({
+      pos: playerCar ? { x: Number(playerCar.pos.x.toFixed(1)), y: Number(playerCar.pos.y.toFixed(1)), z: Number(playerCar.pos.z.toFixed(1)) } : null,
+      inTunnel: Boolean(playerCar?.inTunnel),
+      surfaceType: playerCar?.surfaceType || null,
+      drawCalls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      smashedProps: career.profile.stats.smashedPropsTotal || 0,
+      smashTotalCatalog: smashMgr?.getTotalCount() || 0,
+      fastTravelCost: career.getFastTravelCost(),
+      policeHeat: trafficMgr?.getPoliceHeat() || 0,
+      activeEvent: owEvents?.activeHud?.title || null,
+      eventsCount: worldNetwork.events.length,
+      boardsCount: worldNetwork.bonusBoards.length,
+      barnsCount: worldNetwork.barnFinds.length,
+      housesCount: worldNetwork.houses.length,
+      obstaclesCount: worldNetwork.obstacles.length,
+      skillActive: skillChain.state.active,
+      skillScore: Math.round(skillChain.state.baseScore),
+      skillLabel: skillChain.state.lastSkillLabel
+    }),
     stepPhysicsSim: (seconds: number) => {
       if (appState !== 'open_world' || !playerCar || !owEvents) return null;
       const season = settings.season || 'autumn';
@@ -1279,6 +1434,13 @@ async function boot() {
       for (let i = 0; i < steps; i++) {
         input.applyToPlayer(playerCar, step, settings);
         stepOpenWorldCarPhysics(playerCar, queryFn, settings, step, owEvents.controlsLocked);
+        if (smashMgr) {
+          const hit = smashMgr.update(step, playerCar);
+          if (hit) {
+            career.profile.stats.smashedPropsTotal = (career.profile.stats.smashedPropsTotal || 0) + hit.count;
+            skillChain.addSkill(hit.label, hit.points, playerCar.team.id, career);
+          }
+        }
       }
       if (playerVisual) {
         updateCarVisuals(playerVisual, playerCar, step, performance.now(), false, 1.0);
@@ -1288,6 +1450,8 @@ async function boot() {
         signedSpeedKmh: Math.round(playerCar.speed * 3.6),
         absSpeedKmh: Math.round(Math.abs(playerCar.speed) * 3.6),
         gear: playerCar.gear,
+        inTunnel: Boolean(playerCar.inTunnel),
+        smashedProps: career.profile.stats.smashedPropsTotal || 0,
         x: Number(playerCar.pos.x.toFixed(1)),
         y: Number(playerCar.pos.y.toFixed(1)),
         z: Number(playerCar.pos.z.toFixed(1))
@@ -1374,7 +1538,7 @@ async function boot() {
 
     // Live 3D Aerial Satellite World Map Mode ("VISTA 3D LIVE") — sweeps the real 3D camera high above Horizon Valley!
     if (aerialMapState.active && appState === 'open_world' && openWorldScene) {
-      const alt = THREE.MathUtils.clamp(95 / Math.max(0.14, aerialMapState.zoom), 105, 580);
+      const alt = THREE.MathUtils.clamp(125 / Math.max(0.11, aerialMapState.zoom), 120, 960);
       const groundY = worldNetwork.getGroundHeight(aerialMapState.centerX, aerialMapState.centerZ, settings.season || 'autumn');
       camera.fov = 50;
       camera.position.set(aerialMapState.centerX, groundY + alt, aerialMapState.centerZ - alt * 0.42);
@@ -1437,14 +1601,71 @@ async function boot() {
       updateCarVisuals(playerVisual, playerCar, dt, nowMs, CAM_MODES[activeCamIdx] === 'cockpit', owRenderAlpha);
       openWorldScene.update(dt, playerCar.pos);
 
-      // Update Civilian Traffic + 6 Free-Roam Drivatars
-      const trafEv = trafficMgr.update(dt, playerCar, !rewind.active);
+      // Update 650+ Destructible Roadside Smashables (Cones, Bollards, Fences, Cacti — 4 Draw Calls!)
+      if (smashMgr && !rewind.active) {
+        const smashHit = smashMgr.update(dt, playerCar);
+        if (smashHit) {
+          career.profile.stats.smashedPropsTotal = (career.profile.stats.smashedPropsTotal || 0) + smashHit.count;
+          skillChain.addSkill(smashHit.label, smashHit.points, playerCar.team.id, career);
+          sound.playSmashCrunch(smashHit.primaryKind);
+          const plDone = career.checkPlaylistProgress();
+          if (plDone.length > 0) {
+            hud.showToast({
+              title: `SFIDA COMPLETATA: ${plDone[0].title}`,
+              subtitle: 'FESTIVAL PLAYLIST',
+              detail: `+${plDone[0].rewardCR.toLocaleString('it-IT')} CR · +${plDone[0].rewardFP} FP`,
+              accentColor: '#fbbf24',
+              sound: 'fanfare'
+            }, 3.6);
+          }
+        }
+      }
+
+      // Update Civilian Traffic + 10 Free-Roam Drivatars + Optional Free-Roam Police Interceptors
+      const policeEnabled = settings.policePursuitEnabled !== false;
+      const trafEv = trafficMgr.update(dt, playerCar, !rewind.active, policeEnabled, owEvents.isBusy(), season);
+      sound.setPolicePursuitAudio(trafEv.policeState.sirenIntensity01);
       if (trafEv.nearMisses > 0) {
         skillChain.addSkill('SFIORAMENTO VELOCE', 650 * trafEv.nearMisses, playerCar.team.id, career);
       }
       if (trafEv.collisions > 0) {
         sound.playImpact(0.65);
         skillChain.breakChain();
+      }
+      if (trafEv.policeResult) {
+        const pr = trafEv.policeResult;
+        if (pr.kind === 'started') {
+          hud.showToast({
+            title: `INSEGUIMENTO POLIZIA · HEAT ${pr.heat}`,
+            subtitle: 'HORIZON INTERCEPTOR ALLERTATI',
+            detail: 'Semina le volanti oltre 340m per incassare il bonus fuga!',
+            accentColor: '#ef4444',
+            sound: 'tick'
+          }, 4.2);
+        } else if (pr.kind === 'escaped') {
+          career.profile.stats.policeEscapes = (career.profile.stats.policeEscapes || 0) + 1;
+          career.addCreditsAndXP(pr.rewardCr, 1200 * pr.heat, playerCar.team.id);
+          sound.playFanfare(true);
+          hud.showToast({
+            title: 'INSEGUIMENTO SEMINATO!',
+            subtitle: `FUGA RIUSCITA · HEAT ${pr.heat}`,
+            detail: `+${pr.rewardCr.toLocaleString('it-IT')} CR · +${(1200 * pr.heat).toLocaleString('it-IT')} XP`,
+            accentColor: '#22c55e',
+            sound: 'fanfare'
+          }, 4.5);
+        } else if (pr.kind === 'busted') {
+          const fine = Math.abs(pr.rewardCr);
+          career.profile.credits = Math.max(0, career.profile.credits - fine);
+          career.save();
+          sound.playImpact(0.8);
+          hud.showToast({
+            title: 'FERMATO DALLA POLIZIA',
+            subtitle: 'MULTA PER ECCESSO DI VELOCITÀ',
+            detail: `-${fine.toLocaleString('it-IT')} CR · Torna in strada più veloce!`,
+            accentColor: '#f59e0b',
+            sound: 'tick'
+          }, 4.0);
+        }
       }
 
       // Live Skill Chain feeding (Drift, Speed, Air Jump)
@@ -1473,7 +1694,7 @@ async function boot() {
         }, 3.2);
       }
 
-      // Update Open-World Events, Drag Tree, Bonus Boards, Barn Finds!
+      // Update Open-World Events, Drag Tree, Bonus Boards, Barn Finds & Player Houses!
       const toasts = owEvents.update(dt, playerCar, crMult);
       for (const t of toasts) {
         hud.showToast(t, 4.2);
@@ -1482,6 +1703,19 @@ async function boot() {
           sound.playFanfare(false);
           if (t.shatterPos) vfx?.emitBonusBoardShatter(t.shatterPos, t.accentColor);
         } else if (t.sound === 'tick') sound.playStartBeep(t.title.includes('VIA'));
+
+        // High-speed (>220 km/h) Speed Trap triggers optional Free-Roam Police Pursuit!
+        if (t.speedTrapKmh && t.speedTrapKmh > 220 && policeEnabled && !owEvents.isBusy()) {
+          if (trafficMgr.triggerPolicePursuit(playerCar, 1, season)) {
+            hud.showToast({
+              title: `AUTOVELOX ${t.speedTrapKmh} KM/H — ALLERTA POLIZIA!`,
+              subtitle: 'HORIZON INTERCEPTOR ALL’INSEGUIMENTO',
+              detail: 'Semina le volanti oltre 340m o disattiva in Opzioni → Difficoltà',
+              accentColor: '#ef4444',
+              sound: 'tick'
+            }, 4.2);
+          }
+        }
       }
 
       // Multiplayer Convoy Real-Time Sync
@@ -1551,6 +1785,9 @@ async function boot() {
           skillChain: skillChain.state,
           activeEvent: owEvents.activeHud,
           nearbyPortal: owEvents.nearbyPortal,
+          nearbyHouse: owEvents.nearbyHouse,
+          nearbyHouseOwned: owEvents.nearbyHouse ? career.isHouseOwned(owEvents.nearbyHouse.id) : false,
+          policeState: trafEv.policeState,
           nearbyRivalName: nearbyRival?.name || null,
           dt
         });

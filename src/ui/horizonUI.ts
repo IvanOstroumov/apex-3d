@@ -30,6 +30,7 @@ import {
   computeEffectiveCarSpec,
   FESTIVAL_PLAYLIST,
   getCarCatalogMeta,
+  PLAYER_HOUSES,
   UPGRADE_CATALOG,
   xpRequiredForLevel
 } from '../core/progression';
@@ -121,6 +122,56 @@ interface EventRichMeta {
 
 const FEATURED_OW_EVENTS: EventRichMeta[] = [
   {
+    evId: 'race_goliath',
+    badge: 'THE GOLIATH · 18 KM',
+    accent: '#ffb703',
+    photo: './assets/events/goliath_v30.webp',
+    gallery: ['./assets/events/goliath_v30.webp', './assets/events/downtown_v30.webp', './assets/events/canyon_v30.webp'],
+    location: 'Giro Completo Horizon Valley (Tutti i 10 Biomi · 28 Checkpoint)',
+    routeDesc: 'L’endurance leggendaria da oltre 18 km che attraversa il Ponte Sospeso 800m, Costa Azzurra, Neon Downtown, Horizon Stunt Stadium, Passo Alpino, Red Canyon e Lago Smeraldo!',
+    howToWin: 'Taglia tutti i 28 checkpoint senza errori per incassare +85.000 CR, +2 Horizon Wheelspin e completare la sfida Leggenda della Playlist!'
+  },
+  {
+    evId: 'forzathon_live_hub',
+    badge: 'FORZATHON LIVE · 3 ROUND',
+    accent: '#ff1464',
+    photo: './assets/events/stadium_v30.webp',
+    gallery: ['./assets/events/stadium_v30.webp', './assets/events/roof_v30.webp', './assets/events/festival.webp'],
+    location: 'Horizon Festival Arena · Evento a Tempo 3 Round',
+    routeDesc: 'Sfida continua in 3 round consecutivi (Sprint >180 km/h → Drift 25.000 pts → Salti & Alta Velocità) con timer globale da 4 minuti.',
+    howToWin: 'Supera tutti e 3 i round prima dello scadere del tempo per vincere subito +150 Forzathon Points, +35.000 CR e 1 Super Wheelspin!'
+  },
+  {
+    evId: 'ds_downtown_roof',
+    badge: 'SALTO TETTO DOWNTOWN',
+    accent: '#00d4ff',
+    photo: './assets/events/roof_v30.webp',
+    gallery: ['./assets/events/roof_v30.webp', './assets/events/downtown_v30.webp', './assets/events/downtown_night_v30.webp'],
+    location: 'Coastal City · Parcheggio Multipiano Gymkhana (Quota 10.4m)',
+    routeDesc: 'Sali sulla rampa del parcheggio multipiano di Downtown, attraversa il tetto Neon Gymkhana e lanciati nel vuoto sopra il Boulevard tra i grattacieli!',
+    howToWin: 'Sfrutta tutta la lunghezza del tetto per lanciarti oltre i 200 km/h e superare i 240 metri per le 3 stelle.'
+  },
+  {
+    evId: 'race_baja_canyon',
+    badge: 'RED CANYON BAJA 500',
+    accent: '#f97316',
+    photo: './assets/events/canyon_v30.webp',
+    gallery: ['./assets/events/canyon_v30.webp', './assets/events/goliath_v30.webp', './assets/events/alpine.webp'],
+    location: 'Red Canyon & Baja Desert · Arco Naturale & Parco Eolico',
+    routeDesc: 'Rally ad alta velocità sulla sabbia rossa del Canyon passando sotto l’Arco Naturale in roccia e sotto le 18 turbine eoliche giganti.',
+    howToWin: 'Usa AWD, Gomme Rally e Sospensioni Offroad per mantenere massima trazione su sabbia e sterrato.'
+  },
+  {
+    evId: 'race_stadium_gp',
+    badge: 'AUTODROMO HORIZON CUP',
+    accent: '#10b981',
+    photo: './assets/events/stadium_v30.webp',
+    gallery: ['./assets/events/stadium_v30.webp', './assets/events/monza.webp', './assets/events/festival.webp'],
+    location: 'Horizon Stunt Stadium · Circuito Permanente Nord-Est',
+    routeDesc: 'Circuito asfaltato velocissimo con cordoli racing che circonda la colossale Arena Stunt illuminata da 8 torri faro.',
+    howToWin: 'Sfrutta l’aerodinamica in curva veloce e stacca al limite sui cordoli rosso-bianchi per scendere sotto i 50 secondi.'
+  },
+  {
     evId: 'drag_quarter',
     badge: 'DRAG 1/4 MIGLIO',
     accent: '#f97316',
@@ -128,17 +179,7 @@ const FEATURED_OW_EVENTS: EventRichMeta[] = [
     gallery: ['./assets/events/drag.webp', './assets/events/festival.webp', './assets/events/sprint.webp'],
     location: 'Aeroporto Horizon · Pista Principale 402m',
     routeDesc: 'Sfida pura di accelerazione da fermo sulla pista in cemento dell’Aeroporto Horizon con semaforo NHRA Christmas Tree reale.',
-    howToWin: 'Scatta appena si accende la luce VERDE senza anticipare (Red Light = partenza falsa). Usa trazione AWD e gomme Slick in Officina per scendere sotto i 9.5 secondi!'
-  },
-  {
-    evId: 'drag_half',
-    badge: 'DRAG 1/2 MIGLIO',
-    accent: '#ea580c',
-    photo: './assets/events/sprint.webp',
-    gallery: ['./assets/events/sprint.webp', './assets/events/drag.webp', './assets/events/showroom.webp'],
-    location: 'Aeroporto Horizon · Rettilineo Lungo 804m',
-    routeDesc: 'Mezzo miglio lanciato ad altissima velocità dove emergono la potenza massima del motore e l’aerodinamica sopra i 320 km/h.',
-    howToWin: 'Scegli una Hypercar (Chiron, Jesko o F1) o monta Twin-Turbo + Riduzione Peso per battere il muro delle 3 stelle.'
+    howToWin: 'Scatta appena si accende la luce VERDE senza anticipare. Usa trazione AWD e gomme Slick in Officina per scendere sotto i 9.5 secondi!'
   },
   {
     evId: 'dz_port_park',
@@ -148,37 +189,27 @@ const FEATURED_OW_EVENTS: EventRichMeta[] = [
     gallery: ['./assets/events/drift.webp', './assets/events/rain.webp', './assets/events/festival.webp'],
     location: 'Porto Industriale & Piazzale Container',
     routeDesc: 'Percorso tecnico tra container e gru portuali disegnato per concatenare derapate lunghe e cambi di direzione fluidi.',
-    howToWin: 'Mantieni un angolo di sbandata tra 20° e 55° usando [SPAZIO] per iniziare il traverso e dosando gas e controsterzo. Non uscire fuori pista per non azzerare il moltiplicatore!'
+    howToWin: 'Mantieni un angolo di sbandata tra 20° e 55° usando [SPAZIO] per iniziare il traverso e dosando gas e controsterzo.'
   },
   {
     evId: 'hillclimb_alpine',
     badge: 'SCALATA 12 TORNANTI',
     accent: '#22c55e',
-    photo: './assets/events/alpine.webp',
-    gallery: ['./assets/events/alpine.webp', './assets/events/winter.webp', './assets/events/alpine_gp.webp'],
-    location: 'Passo Alpino · Quota 140m → Vet­ta',
-    routeDesc: 'Salita mozzafiato stile Pikes Peak / Passo dello Stelvio con 12 tornanti stretti, dislivelli veri e muretti panoramici.',
-    howToWin: 'Frena dritto prima di ogni tornante, sfiora l’Apex interno e spalanca il gas in uscita. Gli upgrade Freni e Aero Stage 2 fanno la differenza!'
-  },
-  {
-    evId: 'race_road_sprint',
-    badge: 'ROAD SPRINT',
-    accent: '#2563eb',
-    photo: './assets/events/festival.webp',
-    gallery: ['./assets/events/festival.webp', './assets/events/sprint.webp', './assets/events/alpine.webp'],
-    location: 'Horizon Festival → Lago Smeraldo',
-    routeDesc: 'Gara punto-a-punto veloce attraverso i viali alberati del Festival fino alla panoramica del Lago Smeraldo.',
-    howToWin: 'Centra ogni checkpoint luminoso lungo la strada evitando il traffico civile. Usa la scia sui rettilinei veloci!'
+    photo: './assets/events/tunnel_v30.webp',
+    gallery: ['./assets/events/tunnel_v30.webp', './assets/events/alpine.webp', './assets/events/winter.webp'],
+    location: 'Passo Alpino · 12 Tornanti · 2 Tunnel 3D · Quota 140m',
+    routeDesc: 'Salita mozzafiato stile Passo dello Stelvio con 12 tornanti, Borgo Alpino San Marco e 2 nuovi tunnel 3D con eco reale dello scarico!',
+    howToWin: 'Frena dritto prima di ogni tornante, sfiora l’Apex interno e goditi il rombo nei tunnel alpini.'
   },
   {
     evId: 'race_street_scene',
-    badge: 'STREET SCENE NOTTE',
+    badge: 'MIDNIGHT NEON DOWNTOWN',
     accent: '#a855f7',
-    photo: './assets/events/rain.webp',
-    gallery: ['./assets/events/rain.webp', './assets/events/city_gp.webp', './assets/events/drift.webp'],
-    location: 'Autostrada Est & Distretto Portuale',
-    routeDesc: 'Gara clandestina ad alta tensione su asfalto umido illuminato dai fari LED e lampioni stradali.',
-    howToWin: 'Attenzione alle staccate sul bagnato e al traffico aperto: mantieni traiettorie pulite e taglia il traguardo entro il tempo limite.'
+    photo: './assets/events/downtown_night_v30.webp',
+    gallery: ['./assets/events/downtown_night_v30.webp', './assets/events/downtown_v30.webp', './assets/events/roof_v30.webp'],
+    location: 'Coastal City & Grattacieli Neon',
+    routeDesc: 'Gara clandestina notturna ad alta tensione tra i grattacieli illuminati di Coastal City, gli skybridge neon e il traffico aperto.',
+    howToWin: 'Attenzione agli incroci a 90° e alle volanti Interceptor: traiettorie pulite e gas spalancato sui rettilinei.'
   },
   {
     evId: 'race_dirt_rally',
@@ -186,19 +217,9 @@ const FEATURED_OW_EVENTS: EventRichMeta[] = [
     accent: '#eab308',
     photo: './assets/events/winter.webp',
     gallery: ['./assets/events/winter.webp', './assets/events/alpine.webp', './assets/events/desert_gp.webp'],
-    location: 'Sentieri Sterrati del Lago & Colline',
-    routeDesc: 'Speciale Rally mista su sterrato, fango e ghiaia dove il controllo del sovrasterzo è tutto.',
-    howToWin: 'Monta Pneumatici Rally e Sospensioni Offroad + Trazione AWD in Officina per avere trazione totale fuori dall’asfalto.'
-  },
-  {
-    evId: 'ds_airport',
-    badge: 'SALTO PERICOLOSO',
-    accent: '#ffb703',
-    photo: './assets/events/drag.webp',
-    gallery: ['./assets/events/drag.webp', './assets/events/festival.webp', './assets/events/alpine.webp'],
-    location: 'Rampa Hangar Aeroporto',
-    routeDesc: 'Prendi la rincorsa da 500 metri sulla pista di decollo e lanciati dalla rampa ad oltre 300 km/h!',
-    howToWin: 'Allinea perfettamente il muso al centro della rampa e tieni giù tutto il gas fino allo stacco: l’atterraggio pulito convalida la distanza in metri.'
+    location: 'Sentieri Sterrati del Lago Smeraldo',
+    routeDesc: 'Speciale Rally mista su sterrato, fango e ghiaia attorno al Lago Smeraldo.',
+    howToWin: 'Monta Pneumatici Rally e Sospensioni Offroad + Trazione AWD in Officina per avere trazione totale.'
   }
 ];
 
@@ -239,15 +260,15 @@ const GP_MODES: Array<{ id: GameMode; name: string; sub: string }> = [
 
 const HORIZON_WIKI_CATEGORY: WikiCategory = {
   id: 'horizon_ow',
-  tabLabel: '0. HORIZON VALLEY & TUNING',
+  tabLabel: '0. HORIZON VALLEY 3.0',
   articles: [
     {
-      badge: 'OPEN WORLD 3.2 KM',
+      badge: 'OPEN WORLD 5.5 KM',
       badgeColor: '#ff1464',
-      title: 'Esplorazione Horizon Valley, Biomi & Stagioni Live',
-      subtitle: '6 Biomi interconnessi e 4 stagioni che cambiano fisica e ambiente in tempo reale',
-      body: 'Horizon Valley è un mondo aperto continuo senza schermate di caricamento con <strong>Festival Hub</strong>, <strong>Autostrada</strong>, <strong>Aeroporto Drag</strong>, <strong>Passo Alpino</strong>, <strong>Porto Drift</strong> e <strong>Lago Smeraldo</strong>.<br>• <strong>Stagioni Dinamiche:</strong> In <em>Inverno</em> il Lago Smeraldo ghiaccia completamente diventando una pista drift da 400m!<br>• <strong>Mappa Multi-Livello [M]:</strong> Scegli tra vista <strong>Stradale</strong>, <strong>Sputnik Satellite</strong> con mirino telemetrico o <strong>Vista 3D Live</strong> dall’alto per teletrasportarti ovunque.',
-      proTip: 'Cerca i 15 Pannelli Bonus (CR & Viaggio Rapido) e i 4 Tesori Nascosti (Barn Finds) esplorando fuori strada!'
+      title: 'Horizon Valley Expanded: 10 Biomi, Case & Mondo Vivo',
+      subtitle: 'Superficie 3× più grande con Città Neon, Ponte Sospeso 800m, Red Canyon e Stunt Stadium',
+      body: 'Horizon Valley 3.0 è un mondo aperto continuo da <strong>5.5 × 5.5 km</strong> con <strong>10 Biomi</strong>: Festival Hub, Autostrada, Aeroporto Drag, Passo Alpino (+2 Tunnel 3D), Porto Drift, Lago Smeraldo, <strong>Coastal City &amp; Neon Downtown</strong> (con Parcheggio Multipiano Gymkhana!), <strong>Costa Mediterranea &amp; Ponte Sospeso 800m</strong>, <strong>Red Canyon &amp; Baja Desert</strong> e <strong>Horizon Stunt Stadium</strong>.<br>• <strong>4 Case del Giocatore:</strong> Acquista <em>Villa Costa Azzurra</em> per sbloccare il <strong>Viaggio Rapido Gratis ovunque</strong>!<br>• <strong>650+ Oggetti Distruttibili &amp; Polizia Free-Roam:</strong> Travolgi staccionate, coni e cactus per alimentare la Skill Chain, oppure semina le volanti Interceptor!',
+      proTip: 'Apri la Mappa [M] in vista Sputnik Satellite o Vista 3D Live per individuare le 4 Case, i 40 Cartelli Bonus, i 7 Barn Finds e avviare The Goliath (18 km)!'
     },
     {
       badge: 'DRIFT & SKILL CHAIN',
@@ -345,7 +366,7 @@ export class HorizonUIController {
 
   // Events Inspector state
   private eventsFilter: 'all' | 'ow' | 'gp' = 'all';
-  private selectedEventKey = 'ow:drag_quarter';
+  private selectedEventKey = 'ow:race_goliath';
   private selectedEventPhotoIdx = 0;
   private selectedGpMode: GameMode = 'quick_race';
 
@@ -783,7 +804,7 @@ export class HorizonUIController {
 
           <div class="fh4-ev-record-line">
             <span>TUO RECORD: <strong>${rec ? `${rec.best} ${ev.unit}` : 'NESSUNO'}</strong></span>
-            <span>PREMIO 3★: <strong style="color:#ffb703">+35.000 CR · +1.800 XP</strong></span>
+            <span>PREMIO 3★: <strong style="color:#ffb703">${ev.id === 'race_goliath' ? '+85.000 CR · +2 WHEELSPIN' : ev.id === 'forzathon_live_hub' ? '+150 FP · +35.000 CR · 1 SUPER WS' : '+35.000 CR · +1.800 XP'}</strong></span>
           </div>
 
           <button class="fh4-btn-primary fh4-ev-launch-cta" id="ev-insp-launch-ow" data-ow-ev="${ev.id}">
@@ -1453,6 +1474,9 @@ export class HorizonUIController {
       else if (ch.id === 'pl_drag_win') cur = p.stats.dragWins;
       else if (ch.id === 'pl_chain_50k') cur = p.stats.highestSkillChain;
       else if (ch.id === 'pl_barn_1') cur = p.foundBarnIds.length;
+      else if (ch.id === 'pl_smash_30') cur = p.stats.smashedPropsTotal || 0;
+      else if (ch.id === 'pl_house_1') cur = (p.ownedHouseIds || []).length;
+      else if (ch.id === 'pl_goliath') cur = p.stats.goliathCompleted || 0;
       const pct = Math.min(100, (cur / Math.max(1, ch.target)) * 100);
       const rewText = `+${ch.rewardCR.toLocaleString()} CR · +${ch.rewardFP} FP${ch.rewardSuperWheelspin ? ' · SUPER WS' : ch.rewardWheelspin ? ' · WS' : ''}`;
       return `
@@ -1471,6 +1495,25 @@ export class HorizonUIController {
       `;
     }).join('');
 
+    const activeHouseId = p.activeHouseId || '';
+    const housesHtml = PLAYER_HOUSES.map((h) => {
+      const owned = this.career.isHouseOwned(h.id);
+      const isHome = owned && activeHouseId === h.id;
+      const canAfford = p.credits >= h.priceCR;
+      return `
+        <div class="fh4-playlist-card ${owned ? 'claimed' : ''}">
+          <div class="fh4-pl-top">
+            <strong>${h.name}</strong>
+            <span class="fh4-pl-rew" style="color:${h.accentColor}">${owned ? (isHome ? 'CASA ATTIVA' : 'POSSEDUTA') : `${h.priceCR.toLocaleString('it-IT')} CR`}</span>
+          </div>
+          <p class="fh4-muted"><strong>${h.perkTitle}:</strong> ${h.perkDesc}</p>
+          ${owned
+            ? `<button class="${isHome ? 'fh4-btn-ghost' : 'fh4-btn-cyan'}" data-house-act="${h.id}" ${isHome ? 'disabled' : ''}>${isHome ? 'PUNTO DI SPAWN ATTIVO' : 'IMPOSTA COME CASA PRINCIPALE'}</button>`
+            : `<button class="fh4-btn-gold" data-house-act="${h.id}" ${!canAfford ? 'disabled' : ''}>ACQUISTA PROPRIETÀ (${h.priceCR.toLocaleString('it-IT')} CR)</button>`}
+        </div>
+      `;
+    }).join('');
+
     this.contentHost.innerHTML = `
       <div class="fh4-panel-scroll">
         <div class="fh4-section-header">
@@ -1480,6 +1523,14 @@ export class HorizonUIController {
           </div>
         </div>
         <div class="fh4-card-grid">${tasksHtml}</div>
+
+        <div class="fh4-section-header" style="margin-top:24px">
+          <div>
+            <div class="fh4-kicker">4 PROPRIETÀ ESCLUSIVE IN HORIZON VALLEY · SBLOCCA PERK PERMANENTI</div>
+            <h2>CASE GIOCATORE &amp; PERK HORIZON</h2>
+          </div>
+        </div>
+        <div class="fh4-card-grid">${housesHtml}</div>
 
         <div class="fh4-section-header" style="margin-top:24px">
           <div>
@@ -1508,6 +1559,18 @@ export class HorizonUIController {
         </div>
       </div>
     `;
+
+    this.contentHost.querySelectorAll<HTMLButtonElement>('[data-house-act]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hid = btn.dataset.houseAct!;
+        if (this.career.isHouseOwned(hid)) {
+          this.career.setActiveHouse(hid);
+        } else {
+          this.career.buyHouse(hid);
+        }
+        this.renderActiveTab();
+      });
+    });
 
     this.contentHost.querySelectorAll<HTMLButtonElement>('[data-fp-buy]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1921,6 +1984,11 @@ export class HorizonUIController {
         <div class="fh4-set-row">
           <div><strong>Riavvolgimento Forza [BACKSPACE / Y]</strong><div class="fh4-muted">OFF = +10% CR</div></div>
           <button class="fh4-toggle ${s.rewindEnabled !== false ? 'on' : ''}" data-toggle="rewindEnabled">${s.rewindEnabled !== false ? 'ATTIVO' : 'OFF (+10% CR)'}</button>
+        </div>
+
+        <div class="fh4-set-row">
+          <div><strong>Inseguimenti Polizia Free-Roam</strong><div class="fh4-muted">Volanti Interceptor attive oltre 220 km/h (spente durante le gare)</div></div>
+          <button class="fh4-toggle ${s.policePursuitEnabled !== false ? 'on' : ''}" data-toggle="policePursuitEnabled">${s.policePursuitEnabled !== false ? 'ATTIVI' : 'SPENTI'}</button>
         </div>
       `;
     } else if (this.settingsCat === 'audio') {

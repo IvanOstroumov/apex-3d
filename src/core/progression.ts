@@ -215,7 +215,79 @@ export const FESTIVAL_PLAYLIST: PlaylistChallenge[] = [
   { id: 'pl_jump_90',   title: 'Decollo Orizzonte',    desc: 'Esegui un salto oltre 90 metri su una Rampa', category: 'jump',   target: 90,    unit: 'm',    rewardCR: 50000,  rewardFP: 70,  rewardWheelspin: 1 },
   { id: 'pl_drag_win',  title: 'Re del 1/4 di Miglio', desc: 'Vinci una gara Drag all\'Aeroporto',         category: 'drag',    target: 1,     unit: 'vitt.', rewardCR: 60000,  rewardFP: 90,  rewardWheelspin: 1 },
   { id: 'pl_chain_50k', title: 'Catena Inarrestabile', desc: 'Chiudi una Skill Chain da almeno 50.000 pt', category: 'drift',   target: 50000, unit: 'pt',   rewardCR: 75000,  rewardFP: 100, rewardSuperWheelspin: 1 },
-  { id: 'pl_barn_1',    title: 'Cacciatore di Tesori', desc: 'Scopri almeno 1 Barn Find nascosto',         category: 'explore', target: 1,     unit: 'barn', rewardCR: 100000, rewardFP: 120, rewardSuperWheelspin: 1 }
+  { id: 'pl_barn_1',    title: 'Cacciatore di Tesori', desc: 'Scopri almeno 1 Barn Find nascosto',         category: 'explore', target: 1,     unit: 'barn', rewardCR: 100000, rewardFP: 120, rewardSuperWheelspin: 1 },
+  { id: 'pl_smash_30',  title: 'Demolitore Horizon',   desc: 'Distruggi 30 oggetti stradali in Free-Roam', category: 'explore', target: 30,    unit: 'prop', rewardCR: 40000,  rewardFP: 75,  rewardWheelspin: 1 },
+  { id: 'pl_house_1',   title: 'Residenza Horizon',    desc: 'Acquista la tua prima Casa del Giocatore',   category: 'explore', target: 1,     unit: 'casa', rewardCR: 65000,  rewardFP: 100, rewardSuperWheelspin: 1 },
+  { id: 'pl_goliath',   title: 'Leggenda The Goliath', desc: 'Completa il giro completo The Goliath (18 km)', category: 'race', target: 1,     unit: 'gara', rewardCR: 150000, rewardFP: 200, rewardSuperWheelspin: 2 }
+];
+
+export interface PlayerHouseCatalogItem {
+  id: string;
+  name: string;
+  biomeLabel: string;
+  priceCR: number;
+  perkTitle: string;
+  perkDesc: string;
+  perkType: 'free_fast_travel' | 'alpine_xp_sws' | 'downtown_sws2' | 'canyon_offroad_cr';
+  x: number;
+  z: number;
+  spawnYaw: number;
+  accentColor: string;
+}
+
+export const PLAYER_HOUSES: PlayerHouseCatalogItem[] = [
+  {
+    id: 'house_costa_azzurra',
+    name: 'Villa Costa Azzurra',
+    biomeLabel: 'Costa Mediterranea',
+    priceCR: 150000,
+    perkTitle: 'VIAGGIO RAPIDO GRATIS',
+    perkDesc: 'Sblocca Viaggio Rapido a 0 CR ovunque in Horizon Valley + 1 Wheelspin.',
+    perkType: 'free_fast_travel',
+    x: 1545,
+    z: -1655,
+    spawnYaw: -Math.PI * 0.45,
+    accentColor: '#00d4ff'
+  },
+  {
+    id: 'house_alpine_chalet',
+    name: 'Chalet Vetta Alpina',
+    biomeLabel: 'Passo Alpino',
+    priceCR: 220000,
+    perkTitle: '+1 SUPER WHEELSPIN & +20% XP',
+    perkDesc: 'Vista sulle Alpi, +1 Super Wheelspin immediato e +20% XP bonus globale.',
+    perkType: 'alpine_xp_sws',
+    x: -555,
+    z: 1265,
+    spawnYaw: Math.PI * 0.85,
+    accentColor: '#22c55e'
+  },
+  {
+    id: 'house_downtown_penthouse',
+    name: 'Attico Neon Downtown',
+    biomeLabel: 'Coastal City & Downtown',
+    priceCR: 350000,
+    perkTitle: '+2 SUPER WHEELSPIN & SPAWN CITY',
+    perkDesc: 'Attico panoramico nel cuore dei grattacieli + 2 Super Wheelspin immediati.',
+    perkType: 'downtown_sws2',
+    x: 1695,
+    z: -245,
+    spawnYaw: 0,
+    accentColor: '#ff1464'
+  },
+  {
+    id: 'house_canyon_ranch',
+    name: 'Ranch Red Canyon',
+    biomeLabel: 'Red Canyon & Baja Desert',
+    priceCR: 180000,
+    perkTitle: '+25% CR BONUS & +1 WHEELSPIN',
+    perkDesc: 'Base desertica tra le mesas rosse + 25% Crediti bonus su gare ed eventi.',
+    perkType: 'canyon_offroad_cr',
+    x: -1835,
+    z: -215,
+    spawnYaw: Math.PI * 0.5,
+    accentColor: '#f97316'
+  }
 ];
 
 export function piToClass(pi: number): PIClass {
@@ -396,6 +468,8 @@ export class CareerManager {
       unlockedTitles: ['Rookie Festival'],
       equippedTitle: 'Rookie Festival',
       sandboxUnlockAll: false,
+      ownedHouseIds: [],
+      activeHouseId: '',
       stats: {
         racesCompleted: 0,
         wins: 0,
@@ -410,7 +484,10 @@ export class CareerManager {
         highestSkillChain: 0,
         totalDriftScore: 0,
         dragWins: 0,
-        wheelspinsUsed: 0
+        wheelspinsUsed: 0,
+        smashedPropsTotal: 0,
+        policeEscapes: 0,
+        goliathCompleted: 0
       }
     };
   }
@@ -541,8 +618,11 @@ export class CareerManager {
   ): { earnedCR: number; earnedXP: number; leveledUp: boolean; newLevel: number; wheelspinsWon: number } {
     const team = carId ? TEAMS.find((t) => t.id === carId) : undefined;
     const up = carId ? this.getUpgrades(carId) : undefined;
-    const crMult = team?.feBonus === 'credits' ? 1.30 : 1.0;
-    const xpMult = (up?.masteryNodes.includes('m_xp1') ? 1.15 : 1.0) * (team?.feBonus === 'xp' ? 1.25 : 1.0);
+    const ownedHouses = this.profile.ownedHouseIds || [];
+    const houseCrBonus = ownedHouses.includes('house_canyon_ranch') ? 1.25 : 1.0;
+    const houseXpBonus = ownedHouses.includes('house_alpine_chalet') ? 1.20 : 1.0;
+    const crMult = (team?.feBonus === 'credits' ? 1.30 : 1.0) * houseCrBonus;
+    const xpMult = (up?.masteryNodes.includes('m_xp1') ? 1.15 : 1.0) * (team?.feBonus === 'xp' ? 1.25 : 1.0) * houseXpBonus;
 
     const earnedCR = Math.round(baseCR * crMult);
     const earnedXP = Math.round(baseXP * xpMult);
@@ -738,6 +818,9 @@ export class CareerManager {
       else if (ch.id === 'pl_drag_win') val = this.profile.stats.dragWins;
       else if (ch.id === 'pl_chain_50k') val = this.profile.stats.highestSkillChain;
       else if (ch.id === 'pl_barn_1') val = this.profile.foundBarnIds.length;
+      else if (ch.id === 'pl_smash_30') val = this.profile.stats.smashedPropsTotal || 0;
+      else if (ch.id === 'pl_house_1') val = (this.profile.ownedHouseIds || []).length;
+      else if (ch.id === 'pl_goliath') val = this.profile.stats.goliathCompleted || 0;
 
       if (val >= ch.target) {
         this.profile.playlistCompletedIds.push(ch.id);
@@ -752,8 +835,56 @@ export class CareerManager {
     return newlyCompleted;
   }
 
+  public isHouseOwned(houseId: string): boolean {
+    return this.profile.sandboxUnlockAll || Boolean(this.profile.ownedHouseIds?.includes(houseId));
+  }
+
+  public hasFreeFastTravelPerk(): boolean {
+    return this.isHouseOwned('house_costa_azzurra');
+  }
+
+  public getActiveHouse(): PlayerHouseCatalogItem | null {
+    const id = this.profile.activeHouseId;
+    if (!id) return null;
+    return PLAYER_HOUSES.find((h) => h.id === id) || null;
+  }
+
+  public setActiveHouse(houseId: string): boolean {
+    if (!this.isHouseOwned(houseId)) return false;
+    this.profile.activeHouseId = houseId;
+    this.save();
+    return true;
+  }
+
+  public buyHouse(houseId: string): { ok: boolean; msg: string; house?: PlayerHouseCatalogItem } {
+    const house = PLAYER_HOUSES.find((h) => h.id === houseId);
+    if (!house) return { ok: false, msg: 'Proprietà non trovata.' };
+    if (!this.profile.ownedHouseIds) this.profile.ownedHouseIds = [];
+    if (this.profile.ownedHouseIds.includes(houseId)) {
+      this.profile.activeHouseId = houseId;
+      this.save();
+      return { ok: true, msg: `${house.name} impostata come Residenza Attiva!`, house };
+    }
+    if (!this.profile.sandboxUnlockAll && this.profile.credits < house.priceCR) {
+      return { ok: false, msg: `Servono ${house.priceCR.toLocaleString('it-IT')} CR per ${house.name}.` };
+    }
+    if (!this.profile.sandboxUnlockAll) this.profile.credits -= house.priceCR;
+    this.profile.ownedHouseIds.push(houseId);
+    this.profile.activeHouseId = houseId;
+
+    if (house.perkType === 'free_fast_travel') this.profile.wheelspins += 1;
+    else if (house.perkType === 'alpine_xp_sws') this.profile.superWheelspins += 1;
+    else if (house.perkType === 'downtown_sws2') this.profile.superWheelspins += 2;
+    else if (house.perkType === 'canyon_offroad_cr') this.profile.wheelspins += 1;
+
+    this.checkPlaylistProgress();
+    this.save();
+    return { ok: true, msg: `${house.name} acquistata! Perk attivo: ${house.perkTitle}`, house };
+  }
+
   public getFastTravelCost(): number {
-    const totalBoards = 25;
+    if (this.hasFreeFastTravelPerk()) return 0;
+    const totalBoards = 40;
     const smashed = this.profile.smashedBoardIds.length;
     const ratio = Math.max(0, 1 - smashed / totalBoards);
     return Math.round(ratio * 10000 / 200) * 200;

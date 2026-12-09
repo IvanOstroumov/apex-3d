@@ -2227,3 +2227,62 @@ button:disabled {
   .fh4-events-split { grid-template-columns: 1fr; }
   .fh4-wiki-grid { grid-template-columns: 1fr; }
 }
+
+/* ==================== APEX HORIZON v3.0 — POLICE PURSUIT HUD (ZERO BLUR!) ==================== */
+.fh4-ev-record-line {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.fh4-police-hud {
+  position: relative;
+  min-width: 340px;
+  max-width: 520px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: rgba(11, 15, 25, 0.92);
+  border: 2px solid #ef4444;
+  box-shadow: 0 8px 26px rgba(239, 68, 68, 0.32), 0 0 18px rgba(0, 170, 255, 0.25);
+  z-index: 42;
+  pointer-events: none;
+  color: #f8fafc;
+}
+.fh4-pol-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  margin-bottom: 6px;
+}
+.fh4-pol-badge {
+  background: linear-gradient(90deg, #ef4444 0%, #2563eb 100%);
+  color: #ffffff;
+  padding: 3px 9px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.fh4-pol-status {
+  color: #e2e8f0;
+  font-size: 11px;
+  text-transform: uppercase;
+}
+.fh4-pol-bar {
+  height: 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+.fh4-pol-fill {
+  height: 100%;
+  transition: width 120ms linear;
+}
+.fh4-pol-fill.escape {
+  background: linear-gradient(90deg, #00d4ff, #22c55e);
+}
+.fh4-pol-fill.bust {
+  background: linear-gradient(90deg, #f97316, #ef4444);
+}
