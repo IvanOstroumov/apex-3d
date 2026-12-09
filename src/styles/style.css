@@ -1685,12 +1685,16 @@ button:disabled {
   border-radius: 4px;
 }
 .fh4-ev-card-foot {
-  padding: 9px 11px 10px;
+  padding: 12px 13px;
+  min-height: 54px;
+  display: flex;
+  align-items: center;
 }
 .fh4-ev-card-foot .fh4-ev-name {
-  font-size: 0.88rem;
+  font-size: 1.06rem;
   font-weight: 900;
   line-height: 1.15;
+  letter-spacing: 0.015em;
 }
 .fh4-ev-card-foot .fh4-ev-sub {
   font-size: 0.68rem;
@@ -1726,7 +1730,7 @@ button:disabled {
   background: linear-gradient(180deg, rgba(0,0,0,0.28) 0%, rgba(0,0,0,0) 45%, rgba(11,16,26,0.92) 100%);
   padding: 10px 12px;
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: flex-start;
 }
 .fh4-ev-gallery-strip {
@@ -1748,12 +1752,12 @@ button:disabled {
 .fh4-ev-gal-thumb:hover, .fh4-ev-gal-thumb.active { border-color: var(--fh-pink); opacity: 1; }
 
 .fh4-ev-insp-body {
-  padding: 10px 16px 16px;
+  padding: 10px 16px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
 }
-.fh4-ev-insp-body h3 { font-size: 1.24rem; font-weight: 900; line-height: 1.15; }
+.fh4-ev-insp-body h3 { font-size: 1.32rem; font-weight: 900; line-height: 1.15; }
 .fh4-ev-desc { font-size: 0.78rem; color: #cbd5e1; line-height: 1.45; }
 .fh4-ev-rule-box {
   background: rgba(255, 255, 255, 0.04);

@@ -638,15 +638,15 @@ export class HorizonHUD {
     ctx.rotate(player.yaw);
 
     const toLocal = (wx: number, wz: number): [number, number] => [
-      (wx - player.pos.x) * scale,
+      -(wx - player.pos.x) * scale,
       -(wz - player.pos.z) * scale
     ];
 
     // Mediterranean Sea along Southern Coast
     const [, seaLocalY] = toLocal(player.pos.x, SEA_SHORE_Z);
-    if (seaLocalY < 260) {
+    if (seaLocalY < 280) {
       ctx.fillStyle = season === 'winter' ? 'rgba(30,64,104,0.60)' : 'rgba(12,96,138,0.52)';
-      ctx.fillRect(-350, seaLocalY, 700, 420);
+      ctx.fillRect(-480, seaLocalY, 960, 640);
     }
 
     // Lake
@@ -666,10 +666,11 @@ export class HorizonHUD {
     let hasDirt = false;
     for (let i = 0; i < network.segments.length; i++) {
       const seg = network.segments[i];
-      if (Math.abs(seg.x0 - player.pos.x) > 480 || Math.abs(seg.z0 - player.pos.z) > 480) continue;
+      if (Math.abs(seg.x0 - player.pos.x) > 520 && Math.abs(seg.x1 - player.pos.x) > 520) continue;
+      if (Math.abs(seg.z0 - player.pos.z) > 520 && Math.abs(seg.z1 - player.pos.z) > 520) continue;
       if (seg.surface === 'dirt') { hasDirt = true; continue; }
-      ctx.moveTo((seg.x0 - player.pos.x) * scale, -(seg.z0 - player.pos.z) * scale);
-      ctx.lineTo((seg.x1 - player.pos.x) * scale, -(seg.z1 - player.pos.z) * scale);
+      ctx.moveTo(-(seg.x0 - player.pos.x) * scale, -(seg.z0 - player.pos.z) * scale);
+      ctx.lineTo(-(seg.x1 - player.pos.x) * scale, -(seg.z1 - player.pos.z) * scale);
     }
     ctx.stroke();
 
@@ -680,9 +681,10 @@ export class HorizonHUD {
       for (let i = 0; i < network.segments.length; i++) {
         const seg = network.segments[i];
         if (seg.surface !== 'dirt') continue;
-        if (Math.abs(seg.x0 - player.pos.x) > 480 || Math.abs(seg.z0 - player.pos.z) > 480) continue;
-        ctx.moveTo((seg.x0 - player.pos.x) * scale, -(seg.z0 - player.pos.z) * scale);
-        ctx.lineTo((seg.x1 - player.pos.x) * scale, -(seg.z1 - player.pos.z) * scale);
+        if (Math.abs(seg.x0 - player.pos.x) > 520 && Math.abs(seg.x1 - player.pos.x) > 520) continue;
+        if (Math.abs(seg.z0 - player.pos.z) > 520 && Math.abs(seg.z1 - player.pos.z) > 520) continue;
+        ctx.moveTo(-(seg.x0 - player.pos.x) * scale, -(seg.z0 - player.pos.z) * scale);
+        ctx.lineTo(-(seg.x1 - player.pos.x) * scale, -(seg.z1 - player.pos.z) * scale);
       }
       ctx.stroke();
     }

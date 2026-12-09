@@ -732,12 +732,10 @@ export class HorizonUIController {
         <button class="fh4-ev-photo-card ${sel ? 'selected' : ''}" data-sel-ev="ow:${ev.id}" style="--ev-accent:${f.accent}">
           <div class="fh4-ev-photo-wrap">
             <img src="${f.photo}" alt="${ev.name}" loading="lazy" />
-            <span class="fh4-ev-badge" style="background:${f.accent}">${f.badge}</span>
             <span class="fh4-ev-stars-pill">${stars}</span>
           </div>
           <div class="fh4-ev-card-foot">
             <div class="fh4-ev-name">${ev.name}</div>
-            <div class="fh4-ev-sub">${f.location}</div>
           </div>
         </button>
       `;
@@ -750,18 +748,16 @@ export class HorizonUIController {
         <button class="fh4-ev-photo-card ${sel ? 'selected' : ''}" data-sel-ev="gp:${tr.id}" style="--ev-accent:#00d4ff">
           <div class="fh4-ev-photo-wrap">
             <img src="${rich.photo}" alt="${tr.name}" loading="lazy" />
-            <span class="fh4-ev-badge" style="background:#0284c7">CIRCUITO GP</span>
-            <span class="fh4-ev-stars-pill">${tr.badge}</span>
+            <span class="fh4-ev-stars-pill">${tr.laps} GIRI</span>
           </div>
           <div class="fh4-ev-card-foot">
             <div class="fh4-ev-name">${tr.name}</div>
-            <div class="fh4-ev-sub">${tr.theme.toUpperCase()} · ${tr.laps} GIRI</div>
           </div>
         </button>
       `;
     }).join('') : '';
 
-    // Build Right-Side Detailed Event Inspector!
+    // Build Right-Side Clean Event Inspector (Title, Description, Stars & Times, Rewards)!
     let inspectorHtml = '';
     if (this.selectedEventKey.startsWith('ow:')) {
       const evId = this.selectedEventKey.slice(3);
@@ -775,7 +771,6 @@ export class HorizonUIController {
         <div class="fh4-ev-hero">
           <img src="${heroSrc}" alt="${ev.name}" id="ev-insp-hero-img" />
           <div class="fh4-ev-hero-grad">
-            <span class="fh4-ev-badge" style="background:${rich.accent}">${rich.badge}</span>
             <span class="fh4-ev-stars-pill">${starsStr}</span>
           </div>
         </div>
@@ -787,28 +782,24 @@ export class HorizonUIController {
           `).join('')}
         </div>
         <div class="fh4-ev-insp-body">
-          <div class="fh4-kicker">${rich.location}</div>
           <h3>${ev.name}</h3>
           <p class="fh4-ev-desc">${rich.routeDesc}</p>
 
-          <div class="fh4-ev-rule-box">
-            <strong>COME SI VINCE &amp; STRATEGIA</strong>
-            <p>${rich.howToWin}</p>
-          </div>
-
-          <div class="fh4-ev-targets-grid">
-            <div class="fh4-ev-target-pill"><span>★ 1 STELLA</span><strong>${ev.starTargets[0]} ${ev.unit}</strong></div>
-            <div class="fh4-ev-target-pill"><span>★★ 2 STELLE</span><strong>${ev.starTargets[1]} ${ev.unit}</strong></div>
-            <div class="fh4-ev-target-pill gold"><span>★★★ 3 STELLE</span><strong>${ev.starTargets[2]} ${ev.unit}</strong></div>
-          </div>
+          ${ev.starTargets[2] > 0 ? `
+            <div class="fh4-ev-targets-grid">
+              <div class="fh4-ev-target-pill"><span>★ 1 STELLA</span><strong>${ev.starTargets[0]} ${ev.unit}</strong></div>
+              <div class="fh4-ev-target-pill"><span>★★ 2 STELLE</span><strong>${ev.starTargets[1]} ${ev.unit}</strong></div>
+              <div class="fh4-ev-target-pill gold"><span>★★★ 3 STELLE</span><strong>${ev.starTargets[2]} ${ev.unit}</strong></div>
+            </div>
+          ` : ''}
 
           <div class="fh4-ev-record-line">
-            <span>TUO RECORD: <strong>${rec ? `${rec.best} ${ev.unit}` : 'NESSUNO'}</strong></span>
             <span>PREMIO 3★: <strong style="color:#ffb703">${ev.id === 'race_goliath' ? '+85.000 CR · +2 WHEELSPIN' : ev.id === 'forzathon_live_hub' ? '+150 FP · +35.000 CR · 1 SUPER WS' : '+35.000 CR · +1.800 XP'}</strong></span>
+            ${rec ? `<span>RECORD: <strong>${rec.best} ${ev.unit}</strong></span>` : ''}
           </div>
 
           <button class="fh4-btn-primary fh4-ev-launch-cta" id="ev-insp-launch-ow" data-ow-ev="${ev.id}">
-            ${uiIcon('play', 16)} AVVIA EVENTO IN HORIZON VALLEY
+            ${uiIcon('play', 16)} AVVIA EVENTO
           </button>
         </div>
       `;
@@ -822,8 +813,7 @@ export class HorizonUIController {
         <div class="fh4-ev-hero">
           <img src="${heroSrc}" alt="${tr.name}" id="ev-insp-hero-img" />
           <div class="fh4-ev-hero-grad">
-            <span class="fh4-ev-badge" style="background:#0284c7">CIRCUITO GP · ${tr.laps} GIRI</span>
-            <span class="fh4-ev-stars-pill">${tr.badge}</span>
+            <span class="fh4-ev-stars-pill">${tr.laps} GIRI</span>
           </div>
         </div>
         <div class="fh4-ev-gallery-strip">
@@ -834,15 +824,9 @@ export class HorizonUIController {
           `).join('')}
         </div>
         <div class="fh4-ev-insp-body">
-          <div class="fh4-kicker">CIRCUITO CHIUSO · ${tr.theme.toUpperCase()}</div>
           <h3>${tr.name}</h3>
           <p class="fh4-ev-desc">${rich.desc}</p>
-          <div class="fh4-ev-rule-box">
-            <strong>CONSIGLIO PILOTA</strong>
-            <p>${rich.tip}</p>
-          </div>
 
-          <div class="fh4-field-label" style="margin-top:10px">SCEGLI MODALITÀ DI GARA</div>
           <div class="fh4-gp-mode-grid">
             ${GP_MODES.map((m) => `
               <button class="fh4-gp-mode-btn ${this.selectedGpMode === m.id ? 'active' : ''}" data-gp-mode="${m.id}">
@@ -850,6 +834,10 @@ export class HorizonUIController {
                 <span>${m.sub}</span>
               </button>
             `).join('')}
+          </div>
+
+          <div class="fh4-ev-record-line">
+            <span>PREMIO PODIO: <strong style="color:#ffb703">+42.000 CR · +1.800 XP</strong></span>
           </div>
 
           <button class="fh4-btn-primary fh4-ev-launch-cta" id="ev-insp-launch-gp" data-gp-track="${tr.id}">
@@ -874,8 +862,7 @@ export class HorizonUIController {
             </div>
           </div>
 
-          ${showOw ? `<div class="fh4-kicker" style="margin:6px 0 8px">EVENTI OPEN WORLD · CLICCA PER DETTAGLI &amp; FOTO</div><div class="fh4-ev-photo-grid">${owCards}</div>` : ''}
-          ${showGp ? `<div class="fh4-kicker" style="margin:18px 0 8px">CIRCUITI GP CLASSICI · CLICCA PER MODALITÀ &amp; INFO</div><div class="fh4-ev-photo-grid">${gpCards}</div>` : ''}
+          <div class="fh4-ev-photo-grid">${owCards}${gpCards}</div>
         </div>
 
         <aside class="fh4-event-inspector">${inspectorHtml}</aside>

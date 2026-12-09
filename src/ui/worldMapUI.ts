@@ -945,7 +945,7 @@ export class HorizonWorldMapUI {
     const [plx, ply] = this._worldToScreen(this.playerX, this.playerZ);
     ctx.save();
     ctx.translate(plx, ply);
-    ctx.rotate(this.playerYaw);
+    ctx.rotate(this.layerMode === 'aerial3d' ? -this.playerYaw : this.playerYaw);
     ctx.fillStyle = '#ffffff';
     ctx.strokeStyle = '#ff1464';
     ctx.lineWidth = 2.5;
