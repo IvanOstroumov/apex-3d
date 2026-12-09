@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>APEX HORIZON 2.0 — Open World 3D Racing Festival</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ff1464'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' font-family='Arial,sans-serif' font-weight='900' font-size='30' fill='white'%3EAH%3C/text%3E%3C/svg%3E" />
-  <script type="module" crossorigin src="./assets/index-DmGcVgPc.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-D_FZEBnN.css">
+  <script type="module" crossorigin src="./assets/index-Bm-7LDA8.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-dsQ4foqz.css">
 </head>
 <body>
   <div id="game-container">
@@ -39,6 +39,7 @@
           <button class="fh4-nav-btn fh4-nav-ws" id="fh4-nav-wheelspin">WHEELSPIN</button>
           <button class="fh4-nav-btn" id="fh4-nav-festival">FESTIVAL</button>
           <button class="fh4-nav-btn" id="fh4-nav-online">ONLINE</button>
+          <button class="fh4-nav-btn" id="fh4-nav-wiki">WIKI</button>
           <button class="fh4-nav-btn" id="fh4-nav-settings">OPZIONI</button>
         </nav>
 
@@ -47,13 +48,16 @@
             <span id="fh4-hdr-season">AUTUNNO</span>
           </button>
           <div class="fh4-cr-pill" id="fh4-hdr-cr">75.000 CR</div>
-          <div class="fh4-driver-pill">
-            <div class="fh4-driver-top">
-              <strong id="fh4-hdr-driver">PILOTA</strong>
-              <span id="fh4-hdr-lvl">LV 1</span>
+          <button class="fh4-driver-pill" id="fh4-hdr-profile-btn" title="Personalizza Nome & Avatar Pilota">
+            <div class="fh4-hdr-avatar" id="fh4-hdr-avatar"></div>
+            <div class="fh4-driver-meta">
+              <div class="fh4-driver-top">
+                <strong id="fh4-hdr-driver">APEX DRIVER</strong>
+                <span id="fh4-hdr-lvl">LV 1</span>
+              </div>
+              <div class="fh4-xp-track"><div class="fh4-xp-fill" id="fh4-hdr-xp-fill"></div></div>
             </div>
-            <div class="fh4-xp-track"><div class="fh4-xp-fill" id="fh4-hdr-xp-fill"></div></div>
-          </div>
+          </button>
         </div>
       </header>
 
@@ -100,9 +104,26 @@
         <div id="fh4-hud-fps" class="fh4-hud-chip fh4-chip-fps">60 FPS · 16.6ms</div>
       </div>
 
-      <!-- Center Celebration Toast (PR Stunts, Barn Finds, Bonus Boards, Level Up) -->
+      <!-- Center Celebration Toast (PR Stunts, Barn Finds, Bonus Boards, Level Up) & Forza Link Quick-Chat -->
       <div id="fh4-world-toast" class="fh4-world-toast hidden"></div>
+      <div id="fh4-quickchat-toast" class="fh4-quickchat-toast hidden"></div>
       <div id="fh4-rewind-banner" class="fh4-rewind-banner hidden">RIAVVOLGIMENTO FORZA IN CORSO...</div>
+
+      <!-- Forza Live Telemetry Drawer (Toggle with [L]) -->
+      <div id="fh4-telemetry-drawer" class="fh4-telemetry-drawer hidden">
+        <div class="fh4-tel-head"><span>TELEMETRIA LIVE [L]</span><strong id="fh4-tel-surface">ASFALTO · 100% GRIP</strong></div>
+        <div class="fh4-tel-grid">
+          <div class="fh4-tel-box"><span>POTENZA</span><strong id="fh4-tel-hp">0 CV</strong></div>
+          <div class="fh4-tel-box"><span>GIRI MOTORE</span><strong id="fh4-tel-rpm">0 RPM</strong></div>
+          <div class="fh4-tel-box"><span>FORZA G LAT/LON</span><strong id="fh4-tel-g">0.0G / 0.0G</strong></div>
+          <div class="fh4-tel-box"><span>TEMP. GOMME</span><strong id="fh4-tel-temp">85°C</strong></div>
+        </div>
+        <div class="fh4-tel-bars">
+          <div class="fh4-tel-bar-row"><span>GAS</span><div class="fh4-tel-track"><div id="fh4-tel-thr" class="fh4-tel-fill green"></div></div></div>
+          <div class="fh4-tel-bar-row"><span>FRENO</span><div class="fh4-tel-track"><div id="fh4-tel-brk" class="fh4-tel-fill red"></div></div></div>
+          <div class="fh4-tel-bar-row"><span>SLIP</span><div class="fh4-tel-track"><div id="fh4-tel-slip" class="fh4-tel-fill amber"></div></div></div>
+        </div>
+      </div>
 
       <!-- Bottom Left: Rotating GPS Minimap + Biome + Radio -->
       <div id="fh4-minimap-dock" class="fh4-minimap-dock">
@@ -121,9 +142,10 @@
         <div id="fh4-h2h-prompt" class="fh4-h2h-prompt hidden"></div>
       </div>
 
-      <!-- Bottom Right: Forza Horizon Tachometer & Digital Speedometer -->
+      <!-- Bottom Right: Selectable HUD Tachometer (Horizon / Classic Detailed / F1 / Minimal) -->
       <div class="fh4-speedo-dock">
         <div id="fh4-hud-drift-pill" class="fh4-drift-pill hidden">DRIFT 24°</div>
+        <div id="fh4-rpm-leds" class="fh4-rpm-leds hidden"></div>
         <div class="fh4-tach-wrap">
           <canvas id="fh4-tach-canvas" width="196" height="196"></canvas>
           <div class="fh4-tach-center">
@@ -133,27 +155,56 @@
             <div class="fh4-surface-tag" id="fh4-hud-surface">ASFALTO</div>
           </div>
         </div>
-        <div class="fh4-boost-bar">
-          <span>BOOST [SHIFT]</span>
+        <div id="fh4-classic-pedals" class="fh4-classic-pedals hidden">
+          <div class="fh4-pedal-col"><span>GAS</span><div class="fh4-pedal-track"><div id="fh4-hud-thr-bar" class="fh4-pedal-fill green"></div></div></div>
+          <div class="fh4-pedal-col"><span>FRENO</span><div class="fh4-pedal-track"><div id="fh4-hud-brk-bar" class="fh4-pedal-fill red"></div></div></div>
+          <div class="fh4-pedal-meta"><span id="fh4-hud-gforce">0.0G</span><span id="fh4-hud-tiretemp">85°C</span></div>
+        </div>
+        <div id="fh4-hud-drs-bar" class="fh4-boost-bar hidden">
+          <span>DRS F1 [SHIFT]</span>
           <div class="fh4-boost-track"><div id="fh4-hud-boost-fill"></div></div>
         </div>
-        <div class="fh4-hud-shortcuts">[M] MAPPA · [F] FOTO · [SPAZIO] DRIFT · [BACKSPACE] RIAVVOLGI · [ESC] PAUSA</div>
+        <div class="fh4-hud-shortcuts">[M] MAPPA · [F] FOTO · [L] TELEMETRIA · [SPAZIO] DRIFT · [BACKSPACE] RIAVVOLGI · [ESC] PAUSA</div>
       </div>
     </div>
 
-    <!-- CLEAN PAUSE MODAL -->
+    <!-- CLEAN PAUSE MODAL (WITH DIRECT LIVE SETTINGS ACCESS!) -->
     <div id="fh4-pause-modal" class="fh4-modal hidden">
       <div class="fh4-dialog-card">
         <div class="fh4-kicker">HORIZON FESTIVAL · PAUSA</div>
         <h2>SESSIONE IN PAUSA</h2>
         <div class="fh4-dialog-stack">
           <button class="fh4-btn-primary" id="fh4-pause-resume">RIPRENDI GUIDA [ESC]</button>
-          <button class="fh4-btn-cyan" id="fh4-pause-map">APRI MAPPA DEL MONDO [M]</button>
-          <button class="fh4-btn-secondary" id="fh4-pause-photo">MODALITÀ FOTO & DRONE [F]</button>
+          <button class="fh4-btn-cyan" id="fh4-pause-settings">IMPOSTAZIONI GRAFICA, HUD &amp; COMANDI</button>
+          <button class="fh4-btn-secondary" id="fh4-pause-map">APRI MAPPA DEL MONDO [M]</button>
+          <button class="fh4-btn-secondary" id="fh4-pause-photo">MODALITÀ FOTO &amp; DRONE [F]</button>
           <button class="fh4-btn-secondary" id="fh4-pause-season">CAMBIA STAGIONE LIVE</button>
           <button class="fh4-btn-gold" id="fh4-pause-wheelspin">APRI FORTUNE WHEELSPIN</button>
           <button class="fh4-btn-ghost" id="fh4-pause-hub">TORNA AL FESTIVAL HUB (MENU)</button>
         </div>
+      </div>
+    </div>
+
+    <!-- IN-GAME LIVE SETTINGS MODAL (OPENED FROM PAUSE WITHOUT LOSING PROGRESS!) -->
+    <div id="fh4-ingame-settings-modal" class="fh4-modal hidden">
+      <div class="fh4-dialog-card fh4-dialog-xl">
+        <div class="fh4-modal-top-bar">
+          <div>
+            <div class="fh4-kicker">MODIFICHE IN TEMPO REALE</div>
+            <h2>IMPOSTAZIONI GRAFICA, HUD &amp; COMANDI</h2>
+          </div>
+          <button class="fh4-btn-primary" id="fh4-ingame-settings-close">APPLICA &amp; TORNA ALLA PAUSA</button>
+        </div>
+        <div id="fh4-ingame-settings-host" class="fh4-ingame-settings-host"></div>
+      </div>
+    </div>
+
+    <!-- DRIVER PROFILE & AVATAR PFP MODAL -->
+    <div id="fh4-profile-modal" class="fh4-modal hidden">
+      <div class="fh4-dialog-card fh4-dialog-profile">
+        <div class="fh4-kicker">PROFILO PILOTA HORIZON</div>
+        <h2>PERSONALIZZA NOME &amp; AVATAR</h2>
+        <div id="fh4-profile-body"></div>
       </div>
     </div>
 
